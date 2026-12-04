@@ -1,0 +1,6 @@
+{
+  "name": "محل تعبئة العطور — نظام الولاء 5+1 وإدارة المخزون",
+  "description": "تطبيق Android بـ Flutter و Firebase لمحل تعبئة العطور يربط صاحب المحل بالزبائن عبر Google Sign-In وبطاقة الولاء 5+1.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
