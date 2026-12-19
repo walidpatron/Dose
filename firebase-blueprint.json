@@ -1,0 +1,349 @@
+{
+  "entities": {
+    "User": {
+      "title": "User",
+      "description": "Authenticated DOSE user profile with server-enforced role and account status.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "fullName": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "email": { "type": "string", "minLength": 3, "maxLength": 120 },
+        "phoneNumber": { "type": "string", "maxLength": 30 },
+        "photoUrl": { "type": "string", "maxLength": 500 },
+        "role": { "type": "string", "enum": ["CUSTOMER", "MERCHANT", "EMPLOYEE", "SUPER_ADMIN"] },
+        "accountStatus": { "type": "string", "enum": ["ACTIVE", "PENDING_APPROVAL", "REJECTED", "SUSPENDED"] },
+        "storeId": { "type": "string", "maxLength": 128 },
+        "rejectionReason": { "type": "string", "maxLength": 300 },
+        "preferredLang": { "type": "string", "enum": ["ar", "fr", "en"] },
+        "preferredTheme": { "type": "string", "enum": ["dark", "light"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "fullName", "email", "role", "accountStatus", "preferredLang", "preferredTheme", "createdAt", "updatedAt"]
+    },
+    "Store": {
+      "title": "Store",
+      "description": "Independent merchant store space; starts PENDING_APPROVAL until approved by Super Admin.",
+      "type": "object",
+      "properties": {
+        "storeId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "name": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "ownerName": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "logoUrl": { "type": "string", "maxLength": 500 },
+        "phone": { "type": "string", "maxLength": 30 },
+        "whatsapp": { "type": "string", "maxLength": 30 },
+        "email": { "type": "string", "maxLength": 120 },
+        "address": { "type": "string", "maxLength": 200 },
+        "workingHours": { "type": "string", "maxLength": 100 },
+        "status": { "type": "string", "enum": ["PENDING_APPROVAL", "ACTIVE", "REJECTED", "SUSPENDED"] },
+        "rejectionReason": { "type": "string", "maxLength": 300 },
+        "loyaltyRequiredPurchases": { "type": "integer" },
+        "loyaltyRewardTitle": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "loyaltyTerms": { "type": "string", "maxLength": 400 },
+        "joinCode": { "type": "string", "minLength": 4, "maxLength": 24, "pattern": "^[A-Z0-9_\\-]+$" },
+        "totalSalesCount": { "type": "integer" },
+        "totalCustomersCount": { "type": "integer" },
+        "totalLoyaltyOpsCount": { "type": "integer" },
+        "totalRewardsIssued": { "type": "integer" },
+        "totalRewardsRedeemed": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["storeId", "ownerUid", "name", "ownerName", "status", "loyaltyRequiredPurchases", "loyaltyRewardTitle", "joinCode", "totalSalesCount", "totalCustomersCount", "totalLoyaltyOpsCount", "totalRewardsIssued", "totalRewardsRedeemed", "createdAt", "updatedAt"]
+    },
+    "Employee": {
+      "title": "Employee",
+      "description": "Store-scoped employee record managed exclusively by the store merchant or Super Admin.",
+      "type": "object",
+      "properties": {
+        "employeeUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "storeId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "fullName": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "email": { "type": "string", "minLength": 3, "maxLength": 120 },
+        "phoneNumber": { "type": "string", "maxLength": 30 },
+        "status": { "type": "string", "enum": ["ACTIVE", "SUSPENDED"] },
+        "canSell": { "type": "boolean" },
+        "canRedeem": { "type": "boolean" },
+        "canScanStock": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["employeeUid", "storeId", "fullName", "email", "status", "canSell", "canRedeem", "canScanStock", "createdAt", "updatedAt"]
+    },
+    "EmployeeInvite": {
+      "title": "EmployeeInvite",
+      "description": "Invitation created by an active merchant so an employee can link their account to that store.",
+      "type": "object",
+      "properties": {
+        "inviteId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "storeId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "storeName": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "email": { "type": "string", "minLength": 3, "maxLength": 120 },
+        "fullName": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "phoneNumber": { "type": "string", "maxLength": 30 },
+        "canSell": { "type": "boolean" },
+        "canRedeem": { "type": "boolean" },
+        "canScanStock": { "type": "boolean" },
+        "status": { "type": "string", "enum": ["PENDING", "ACCEPTED", "REVOKED"] },
+        "createdByUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["inviteId", "storeId", "storeName", "email", "fullName", "canSell", "canRedeem", "canScanStock", "status", "createdByUid", "createdAt", "updatedAt"]
+    },
+    "CustomerCard": {
+      "title": "CustomerCard",
+      "description": "Store-scoped customer loyalty card metadata (no raw QR token stored here).",
+      "type": "object",
+      "properties": {
+        "customerUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "storeId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "fullName": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "photoUrl": { "type": "string", "maxLength": 500 },
+        "shortCardId": { "type": "string", "minLength": 4, "maxLength": 16, "pattern": "^[A-Z0-9_\\-]+$" },
+        "qrTokenHash": { "type": "string", "minLength": 64, "maxLength": 64, "pattern": "^[a-f0-9]{64}$" },
+        "eligiblePurchases": { "type": "integer" },
+        "loyaltyBottleVolumesMl": { "type": "array" },
+        "rewardsAvailable": { "type": "integer" },
+        "rewardsRedeemedTotal": { "type": "integer" },
+        "lifetimePurchases": { "type": "integer" },
+        "status": { "type": "string", "enum": ["ACTIVE", "SUSPENDED"] },
+        "joinedAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["customerUid", "storeId", "fullName", "shortCardId", "qrTokenHash", "eligiblePurchases", "loyaltyBottleVolumesMl", "rewardsAvailable", "rewardsRedeemedTotal", "lifetimePurchases", "status", "joinedAt", "updatedAt"]
+    },
+    "PrivateCardSecret": {
+      "title": "PrivateCardSecret",
+      "description": "Customer-private static random QR token (zero PII embedded).",
+      "type": "object",
+      "properties": {
+        "storeId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "customerUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "qrToken": { "type": "string", "minLength": 32, "maxLength": 128 },
+        "qrTokenHash": { "type": "string", "minLength": 64, "maxLength": 64, "pattern": "^[a-f0-9]{64}$" },
+        "shortCardId": { "type": "string", "minLength": 4, "maxLength": 16 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["storeId", "customerUid", "qrToken", "qrTokenHash", "shortCardId", "createdAt"]
+    },
+    "QrTokenIndex": {
+      "title": "QrTokenIndex",
+      "description": "SHA-256 hash index mapping a static QR token hash to its store and customer card (no PII).",
+      "type": "object",
+      "properties": {
+        "tokenHash": { "type": "string", "minLength": 64, "maxLength": 64, "pattern": "^[a-f0-9]{64}$" },
+        "storeId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "customerUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "shortCardId": { "type": "string", "minLength": 4, "maxLength": 16 },
+        "status": { "type": "string", "enum": ["ACTIVE", "REVOKED"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["tokenHash", "storeId", "customerUid", "shortCardId", "status", "createdAt"]
+    },
+    "Product": {
+      "title": "Product",
+      "description": "Perfume refill inventory item measured in ml (non-financial fields readable by employees).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "storeId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "scentNotes": { "type": "string", "maxLength": 200 },
+        "barcode": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "stockMl": { "type": "integer" },
+        "minStockAlertMl": { "type": "integer" },
+        "imageUrl": { "type": "string", "maxLength": 500 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "storeId", "name", "scentNotes", "barcode", "stockMl", "minStockAlertMl", "createdAt", "updatedAt"]
+    },
+    "ProductPricing": {
+      "title": "ProductPricing",
+      "description": "Merchant-only cost and selling price per ml (strictly blocked from employees and customers).",
+      "type": "object",
+      "properties": {
+        "productId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "storeId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "costPricePerMlDzd": { "type": "number" },
+        "sellingPricePerMlDzd": { "type": "number" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["productId", "storeId", "costPricePerMlDzd", "sellingPricePerMlDzd", "updatedAt"]
+    },
+    "BottleSize": {
+      "title": "BottleSize",
+      "description": "Bottle volume barcode (5ml to 200ml).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "storeId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "volumeMl": { "type": "integer" },
+        "labelAr": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "barcode": { "type": "string", "minLength": 1, "maxLength": 64 }
+      },
+      "required": ["id", "storeId", "volumeMl", "labelAr", "barcode"]
+    },
+    "Offer": {
+      "title": "Offer",
+      "description": "Store daily promotional offer with product image.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "storeId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "description": { "type": "string", "maxLength": 400 },
+        "scentNotes": { "type": "string", "maxLength": 200 },
+        "priceDzd": { "type": "number" },
+        "imageUrl": { "type": "string", "maxLength": 500 },
+        "isActive": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "storeId", "title", "description", "priceDzd", "isActive", "createdAt", "updatedAt"]
+    },
+    "LoyaltyTransaction": {
+      "title": "LoyaltyTransaction",
+      "description": "Immutable idempotent loyalty and sale transaction keyed by idempotencyKey.",
+      "type": "object",
+      "properties": {
+        "txId": { "type": "string", "minLength": 8, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "storeId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "customerUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "customerName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "shortCardId": { "type": "string", "minLength": 4, "maxLength": 16 },
+        "staffUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "staffName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "staffRole": { "type": "string", "enum": ["MERCHANT", "EMPLOYEE", "SUPER_ADMIN"] },
+        "type": { "type": "string", "enum": ["PURCHASE", "REWARD_REDEEM", "REVERSAL"] },
+        "productId": { "type": "string", "maxLength": 128 },
+        "productName": { "type": "string", "maxLength": 150 },
+        "volumeMl": { "type": "integer" },
+        "bottleSizeBarcode": { "type": "string", "maxLength": 64 },
+        "isFreeGift": { "type": "boolean" },
+        "eligibleBefore": { "type": "integer" },
+        "eligibleAfter": { "type": "integer" },
+        "rewardsBefore": { "type": "integer" },
+        "rewardsAfter": { "type": "integer" },
+        "reversedTxId": { "type": "string", "maxLength": 128 },
+        "reversalReason": { "type": "string", "maxLength": 300 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["txId", "storeId", "customerUid", "customerName", "shortCardId", "staffUid", "staffName", "staffRole", "type", "isFreeGift", "eligibleBefore", "eligibleAfter", "rewardsBefore", "rewardsAfter", "createdAt"]
+    },
+    "PurchaseLog": {
+      "title": "PurchaseLog",
+      "description": "Merchant-only inventory restock/purchase log for daily, monthly, and yearly reports.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "storeId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "productId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "productName": { "type": "string", "minLength": 1, "maxLength": 150 },
+        "volumeMl": { "type": "integer" },
+        "costPerMlDzd": { "type": "number" },
+        "totalCostDzd": { "type": "number" },
+        "supplierName": { "type": "string", "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "storeId", "productId", "productName", "volumeMl", "costPerMlDzd", "totalCostDzd", "supplierName", "createdAt"]
+    },
+    "PlatformSettings": {
+      "title": "PlatformSettings",
+      "description": "Global platform settings editable only by Super Admin.",
+      "type": "object",
+      "properties": {
+        "platformName": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "defaultLoyaltyTarget": { "type": "integer" },
+        "supportEmail": { "type": "string", "maxLength": 120 },
+        "allowNewMerchantApplications": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["platformName", "defaultLoyaltyTarget", "allowNewMerchantApplications", "updatedAt"]
+    },
+    "AdminAuditLog": {
+      "title": "AdminAuditLog",
+      "description": "Immutable Super Admin audit trail for approvals, rejections, suspensions, and reversals.",
+      "type": "object",
+      "properties": {
+        "logId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "actorUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "actorEmail": { "type": "string", "maxLength": 120 },
+        "action": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "targetType": { "type": "string", "enum": ["STORE", "USER", "TRANSACTION", "PLATFORM"] },
+        "targetId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "reason": { "type": "string", "maxLength": 400 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["logId", "actorUid", "action", "targetType", "targetId", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/super_admins/{uid}": {
+      "schema": { "$ref": "#/entities/User" },
+      "description": "Console-provisioned Super Admin markers."
+    },
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/User" },
+      "description": "Private user account profiles with role and approval status."
+    },
+    "/users/{userId}/private_cards/{storeId}": {
+      "schema": { "$ref": "#/entities/PrivateCardSecret" },
+      "description": "Customer-only raw static random QR token per store."
+    },
+    "/qr_tokens/{tokenHash}": {
+      "schema": { "$ref": "#/entities/QrTokenIndex" },
+      "description": "SHA-256 hash lookup index for QR scanning without PII."
+    },
+    "/employee_invites/{inviteId}": {
+      "schema": { "$ref": "#/entities/EmployeeInvite" },
+      "description": "Merchant-created invitations for store employees."
+    },
+    "/stores/{storeId}": {
+      "schema": { "$ref": "#/entities/Store" },
+      "description": "Independent merchant stores with approval status."
+    },
+    "/stores/{storeId}/employees/{employeeUid}": {
+      "schema": { "$ref": "#/entities/Employee" },
+      "description": "Active or suspended employees bound to a store."
+    },
+    "/stores/{storeId}/customers/{customerUid}": {
+      "schema": { "$ref": "#/entities/CustomerCard" },
+      "description": "Store-scoped customer loyalty cards."
+    },
+    "/stores/{storeId}/products/{productId}": {
+      "schema": { "$ref": "#/entities/Product" },
+      "description": "Store perfume refill inventory (ml)."
+    },
+    "/stores/{storeId}/product_pricing/{productId}": {
+      "schema": { "$ref": "#/entities/ProductPricing" },
+      "description": "Merchant-only cost and selling price per ml."
+    },
+    "/stores/{storeId}/bottle_sizes/{sizeId}": {
+      "schema": { "$ref": "#/entities/BottleSize" },
+      "description": "Bottle volume barcodes (5-200 ml)."
+    },
+    "/stores/{storeId}/offers/{offerId}": {
+      "schema": { "$ref": "#/entities/Offer" },
+      "description": "Daily promotional offers for a store."
+    },
+    "/stores/{storeId}/transactions/{txId}": {
+      "schema": { "$ref": "#/entities/LoyaltyTransaction" },
+      "description": "Immutable idempotent loyalty transactions."
+    },
+    "/stores/{storeId}/purchases/{purchaseId}": {
+      "schema": { "$ref": "#/entities/PurchaseLog" },
+      "description": "Merchant-only supply purchase records for financial reports."
+    },
+    "/platform_settings/{docId}": {
+      "schema": { "$ref": "#/entities/PlatformSettings" },
+      "description": "Platform-wide configuration managed by Super Admin."
+    },
+    "/admin_audit_logs/{logId}": {
+      "schema": { "$ref": "#/entities/AdminAuditLog" },
+      "description": "Immutable Super Admin audit trail."
+    }
+  }
+}

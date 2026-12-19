@@ -1,6 +1,6 @@
 {
-  "name": "محل تعبئة العطور — نظام الولاء 5+1 وإدارة المخزون",
-  "description": "تطبيق Android بـ Flutter و Firebase لمحل تعبئة العطور يربط صاحب المحل بالزبائن عبر Google Sign-In وبطاقة الولاء 5+1.",
-  "requestFramePermissions": [],
+  "name": "DOSE — تطبيق تعبئة العطور ونظام الولاء 5+1",
+  "description": "منصة DOSE متعددة المتاجر (PWA) لإدارة محلات تعبئة العطور، بطاقات الولاء الرقمية 5+1، مسح QR بالكاميرا، ولوحات تحكم الزبون والتاجر والموظف والمشرف العام.",
+  "requestFramePermissions": ["camera"],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#191C28" />
+      <stop offset="100%" stop-color="#0D0F16" />
+    </linearGradient>
+    <linearGradient id="gold" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#F1D570" />
+      <stop offset="50%" stop-color="#D4AF37" />
+      <stop offset="100%" stop-color="#9E7B19" />
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="112" fill="url(#bg)" />
+  <rect x="28" y="28" width="456" height="456" rx="88" fill="none" stroke="url(#gold)" stroke-width="6" stroke-opacity="0.55" />
+  <!-- Minimalist luxury perfume droplet / flacon mark -->
+  <path d="M256 96 C256 96 346 218 346 286 C346 338 306 378 256 378 C206 378 166 338 166 286 C166 218 256 96 256 96 Z" fill="none" stroke="url(#gold)" stroke-width="18" stroke-linejoin="round" />
+  <path d="M256 146 C256 146 310 226 310 278 C310 310 286 334 256 334 C226 334 202 310 202 278 C202 226 256 146 256 146 Z" fill="url(#gold)" fill-opacity="0.22" />
+  <rect x="228" y="64" width="56" height="22" rx="6" fill="url(#gold)" />
+  <text x="256" y="446" text-anchor="middle" font-family="Georgia, serif" font-weight="700" font-size="68" letter-spacing="10" fill="url(#gold)">DOSE</text>
+</svg>

@@ -1,0 +1,744 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // -------------------------------------------------------------------------
+    // 0. Global Default-Deny Safety Net
+    // -------------------------------------------------------------------------
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // -------------------------------------------------------------------------
+    // 1. Hardened Global Primitives
+    // -------------------------------------------------------------------------
+    function incoming() { return request.resource.data; }
+    function existing() { return resource.data; }
+    function isSignedIn() { return request.auth != null; }
+    function isOwner(uid) { return isSignedIn() && request.auth.uid == uid; }
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+    function isStr(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+    function isOptStr(data, field, maxLen) {
+      return !(field in data) || (data[field] is string && data[field].size() <= maxLen);
+    }
+    function isVerifiedEmail() {
+      return isSignedIn() && request.auth.token.email_verified == true && request.auth.token.email is string;
+    }
+
+    function isSuperAdmin() {
+      return isSignedIn() && (
+        exists(/databases/$(database)/documents/super_admins/$(request.auth.uid)) ||
+        (isVerifiedEmail() && request.auth.token.email == 'walidpatron797@gmail.com')
+      );
+    }
+
+    function storeDoc(storeId) {
+      return get(/databases/$(database)/documents/stores/$(storeId));
+    }
+    function storeExists(storeId) {
+      return exists(/databases/$(database)/documents/stores/$(storeId));
+    }
+    function userDoc(uid) {
+      return get(/databases/$(database)/documents/users/$(uid));
+    }
+    function userIsActive(uid) {
+      return exists(/databases/$(database)/documents/users/$(uid))
+        && userDoc(uid).data.accountStatus == 'ACTIVE';
+    }
+
+    function isStoreOwner(storeId) {
+      return isSignedIn()
+        && storeExists(storeId)
+        && storeDoc(storeId).data.ownerUid == request.auth.uid;
+    }
+    function isActiveStoreMerchant(storeId) {
+      return isStoreOwner(storeId)
+        && storeDoc(storeId).data.status == 'ACTIVE'
+        && userIsActive(request.auth.uid);
+    }
+    function isActiveStoreEmployee(storeId) {
+      return isSignedIn()
+        && storeExists(storeId)
+        && storeDoc(storeId).data.status == 'ACTIVE'
+        && exists(/databases/$(database)/documents/stores/$(storeId)/employees/$(request.auth.uid))
+        && get(/databases/$(database)/documents/stores/$(storeId)/employees/$(request.auth.uid)).data.status == 'ACTIVE'
+        && userIsActive(request.auth.uid);
+    }
+    function isActiveStoreStaff(storeId) {
+      return isActiveStoreMerchant(storeId) || isActiveStoreEmployee(storeId);
+    }
+
+    // -------------------------------------------------------------------------
+    // 2. Validation Blueprints (called on both create and update)
+    // -------------------------------------------------------------------------
+    function isValidUser(data) {
+      return data.keys().hasAll(['uid', 'fullName', 'email', 'role', 'accountStatus', 'preferredLang', 'preferredTheme', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'fullName', 'email', 'phoneNumber', 'photoUrl', 'role', 'accountStatus', 'storeId', 'rejectionReason', 'preferredLang', 'preferredTheme', 'createdAt', 'updatedAt'])
+        && isValidId(data.uid)
+        && isStr(data.fullName, 2, 80)
+        && isStr(data.email, 3, 120)
+        && isOptStr(data, 'phoneNumber', 30)
+        && isOptStr(data, 'photoUrl', 500)
+        && data.role in ['CUSTOMER', 'MERCHANT', 'EMPLOYEE', 'SUPER_ADMIN']
+        && data.accountStatus in ['ACTIVE', 'PENDING_APPROVAL', 'REJECTED', 'SUSPENDED']
+        && isOptStr(data, 'storeId', 128)
+        && isOptStr(data, 'rejectionReason', 300)
+        && data.preferredLang in ['ar', 'fr', 'en']
+        && data.preferredTheme in ['dark', 'light']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidStore(data) {
+      return data.keys().hasAll(['storeId', 'ownerUid', 'name', 'ownerName', 'status', 'loyaltyRequiredPurchases', 'loyaltyRewardTitle', 'joinCode', 'totalSalesCount', 'totalCustomersCount', 'totalLoyaltyOpsCount', 'totalRewardsIssued', 'totalRewardsRedeemed', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['storeId', 'ownerUid', 'name', 'ownerName', 'logoUrl', 'phone', 'whatsapp', 'email', 'address', 'workingHours', 'status', 'rejectionReason', 'loyaltyRequiredPurchases', 'loyaltyRewardTitle', 'loyaltyTerms', 'joinCode', 'totalSalesCount', 'totalCustomersCount', 'totalLoyaltyOpsCount', 'totalRewardsIssued', 'totalRewardsRedeemed', 'createdAt', 'updatedAt'])
+        && isValidId(data.storeId)
+        && isValidId(data.ownerUid)
+        && isStr(data.name, 2, 100)
+        && isStr(data.ownerName, 2, 80)
+        && isOptStr(data, 'logoUrl', 500)
+        && isOptStr(data, 'phone', 30)
+        && isOptStr(data, 'whatsapp', 30)
+        && isOptStr(data, 'email', 120)
+        && isOptStr(data, 'address', 200)
+        && isOptStr(data, 'workingHours', 100)
+        && data.status in ['PENDING_APPROVAL', 'ACTIVE', 'REJECTED', 'SUSPENDED']
+        && isOptStr(data, 'rejectionReason', 300)
+        && data.loyaltyRequiredPurchases is int && data.loyaltyRequiredPurchases >= 1 && data.loyaltyRequiredPurchases <= 20
+        && isStr(data.loyaltyRewardTitle, 2, 120)
+        && isOptStr(data, 'loyaltyTerms', 400)
+        && isStr(data.joinCode, 4, 24) && data.joinCode.matches('^[A-Z0-9_\\-]+$')
+        && data.totalSalesCount is int && data.totalSalesCount >= 0
+        && data.totalCustomersCount is int && data.totalCustomersCount >= 0
+        && data.totalLoyaltyOpsCount is int && data.totalLoyaltyOpsCount >= 0
+        && data.totalRewardsIssued is int && data.totalRewardsIssued >= 0
+        && data.totalRewardsRedeemed is int && data.totalRewardsRedeemed >= 0
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidEmployee(data) {
+      return data.keys().hasAll(['employeeUid', 'storeId', 'fullName', 'email', 'status', 'canSell', 'canRedeem', 'canScanStock', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['employeeUid', 'storeId', 'fullName', 'email', 'phoneNumber', 'status', 'canSell', 'canRedeem', 'canScanStock', 'createdAt', 'updatedAt'])
+        && isValidId(data.employeeUid)
+        && isValidId(data.storeId)
+        && isStr(data.fullName, 2, 80)
+        && isStr(data.email, 3, 120)
+        && isOptStr(data, 'phoneNumber', 30)
+        && data.status in ['ACTIVE', 'SUSPENDED']
+        && data.canSell is bool
+        && data.canRedeem is bool
+        && data.canScanStock is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidInvite(data) {
+      return data.keys().hasAll(['inviteId', 'storeId', 'storeName', 'email', 'fullName', 'canSell', 'canRedeem', 'canScanStock', 'status', 'createdByUid', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['inviteId', 'storeId', 'storeName', 'email', 'fullName', 'phoneNumber', 'canSell', 'canRedeem', 'canScanStock', 'status', 'createdByUid', 'createdAt', 'updatedAt'])
+        && isValidId(data.inviteId)
+        && isValidId(data.storeId)
+        && isStr(data.storeName, 2, 100)
+        && isStr(data.email, 3, 120)
+        && isStr(data.fullName, 2, 80)
+        && isOptStr(data, 'phoneNumber', 30)
+        && data.canSell is bool
+        && data.canRedeem is bool
+        && data.canScanStock is bool
+        && data.status in ['PENDING', 'ACCEPTED', 'REVOKED']
+        && isValidId(data.createdByUid)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCustomerCard(data) {
+      return data.keys().hasAll(['customerUid', 'storeId', 'fullName', 'shortCardId', 'qrTokenHash', 'eligiblePurchases', 'loyaltyBottleVolumesMl', 'rewardsAvailable', 'rewardsRedeemedTotal', 'lifetimePurchases', 'status', 'joinedAt', 'updatedAt'])
+        && data.keys().hasOnly(['customerUid', 'storeId', 'fullName', 'photoUrl', 'shortCardId', 'qrTokenHash', 'eligiblePurchases', 'loyaltyBottleVolumesMl', 'rewardsAvailable', 'rewardsRedeemedTotal', 'lifetimePurchases', 'status', 'joinedAt', 'updatedAt'])
+        && isValidId(data.customerUid)
+        && isValidId(data.storeId)
+        && isStr(data.fullName, 2, 80)
+        && isOptStr(data, 'photoUrl', 500)
+        && isStr(data.shortCardId, 4, 16) && data.shortCardId.matches('^[A-Z0-9_\\-]+$')
+        && isStr(data.qrTokenHash, 64, 64) && data.qrTokenHash.matches('^[a-f0-9]{64}$')
+        && data.eligiblePurchases is int && data.eligiblePurchases >= 0 && data.eligiblePurchases <= 20
+        && data.loyaltyBottleVolumesMl is list && data.loyaltyBottleVolumesMl.size() <= 5
+        && (data.loyaltyBottleVolumesMl.size() == 0 || data.loyaltyBottleVolumesMl[0] is int)
+        && data.rewardsAvailable is int && data.rewardsAvailable >= 0 && data.rewardsAvailable <= 1000
+        && data.rewardsRedeemedTotal is int && data.rewardsRedeemedTotal >= 0
+        && data.lifetimePurchases is int && data.lifetimePurchases >= 0
+        && data.status in ['ACTIVE', 'SUSPENDED']
+        && data.joinedAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPrivateCard(data) {
+      return data.keys().hasAll(['storeId', 'customerUid', 'qrToken', 'qrTokenHash', 'shortCardId', 'createdAt'])
+        && data.keys().hasOnly(['storeId', 'customerUid', 'qrToken', 'qrTokenHash', 'shortCardId', 'createdAt'])
+        && isValidId(data.storeId)
+        && isValidId(data.customerUid)
+        && isStr(data.qrToken, 32, 128)
+        && isStr(data.qrTokenHash, 64, 64) && data.qrTokenHash.matches('^[a-f0-9]{64}$')
+        && isStr(data.shortCardId, 4, 16)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidQrToken(data) {
+      return data.keys().hasAll(['tokenHash', 'storeId', 'customerUid', 'shortCardId', 'status', 'createdAt'])
+        && data.keys().hasOnly(['tokenHash', 'storeId', 'customerUid', 'shortCardId', 'status', 'createdAt'])
+        && isStr(data.tokenHash, 64, 64) && data.tokenHash.matches('^[a-f0-9]{64}$')
+        && isValidId(data.storeId)
+        && isValidId(data.customerUid)
+        && isStr(data.shortCardId, 4, 16)
+        && data.status in ['ACTIVE', 'REVOKED']
+        && data.createdAt is timestamp;
+    }
+
+    function isValidProduct(data) {
+      return data.keys().hasAll(['id', 'storeId', 'name', 'scentNotes', 'barcode', 'stockMl', 'minStockAlertMl', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'storeId', 'name', 'scentNotes', 'barcode', 'stockMl', 'minStockAlertMl', 'imageUrl', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && isValidId(data.storeId)
+        && isStr(data.name, 1, 120)
+        && isStr(data.scentNotes, 0, 200)
+        && isStr(data.barcode, 1, 64)
+        && data.stockMl is int && data.stockMl >= 0
+        && data.minStockAlertMl is int && data.minStockAlertMl >= 0
+        && isOptStr(data, 'imageUrl', 500)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPricing(data) {
+      return data.keys().hasAll(['productId', 'storeId', 'costPricePerMlDzd', 'sellingPricePerMlDzd', 'updatedAt'])
+        && data.keys().hasOnly(['productId', 'storeId', 'costPricePerMlDzd', 'sellingPricePerMlDzd', 'updatedAt'])
+        && isValidId(data.productId)
+        && isValidId(data.storeId)
+        && data.costPricePerMlDzd is number && data.costPricePerMlDzd >= 0
+        && data.sellingPricePerMlDzd is number && data.sellingPricePerMlDzd >= 0
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidBottleSize(data) {
+      return data.keys().hasAll(['id', 'storeId', 'volumeMl', 'labelAr', 'barcode'])
+        && data.keys().hasOnly(['id', 'storeId', 'volumeMl', 'labelAr', 'barcode'])
+        && isValidId(data.id)
+        && isValidId(data.storeId)
+        && data.volumeMl is int && data.volumeMl >= 5 && data.volumeMl <= 200
+        && isStr(data.labelAr, 1, 80)
+        && isStr(data.barcode, 1, 64);
+    }
+
+    function isValidOffer(data) {
+      return data.keys().hasAll(['id', 'storeId', 'title', 'description', 'priceDzd', 'isActive', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'storeId', 'title', 'description', 'scentNotes', 'priceDzd', 'imageUrl', 'isActive', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && isValidId(data.storeId)
+        && isStr(data.title, 1, 120)
+        && isStr(data.description, 0, 400)
+        && isOptStr(data, 'scentNotes', 200)
+        && data.priceDzd is number && data.priceDzd >= 0
+        && isOptStr(data, 'imageUrl', 500)
+        && data.isActive is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidTransaction(data) {
+      return data.keys().hasAll(['txId', 'storeId', 'customerUid', 'customerName', 'shortCardId', 'staffUid', 'staffName', 'staffRole', 'type', 'isFreeGift', 'eligibleBefore', 'eligibleAfter', 'rewardsBefore', 'rewardsAfter', 'createdAt'])
+        && data.keys().hasOnly(['txId', 'storeId', 'customerUid', 'customerName', 'shortCardId', 'staffUid', 'staffName', 'staffRole', 'type', 'productId', 'productName', 'volumeMl', 'bottleSizeBarcode', 'isFreeGift', 'eligibleBefore', 'eligibleAfter', 'rewardsBefore', 'rewardsAfter', 'reversedTxId', 'reversalReason', 'createdAt'])
+        && isValidId(data.txId)
+        && isValidId(data.storeId)
+        && isValidId(data.customerUid)
+        && isStr(data.customerName, 1, 80)
+        && isStr(data.shortCardId, 4, 16)
+        && isValidId(data.staffUid)
+        && isStr(data.staffName, 1, 80)
+        && data.staffRole in ['MERCHANT', 'EMPLOYEE', 'SUPER_ADMIN']
+        && data.type in ['PURCHASE', 'REWARD_REDEEM', 'REVERSAL']
+        && isOptStr(data, 'productId', 128)
+        && isOptStr(data, 'productName', 150)
+        && (!('volumeMl' in data) || (data.volumeMl is int && data.volumeMl >= 5 && data.volumeMl <= 200))
+        && isOptStr(data, 'bottleSizeBarcode', 64)
+        && data.isFreeGift is bool
+        && data.eligibleBefore is int && data.eligibleBefore >= 0 && data.eligibleBefore <= 20
+        && data.eligibleAfter is int && data.eligibleAfter >= 0 && data.eligibleAfter <= 20
+        && data.rewardsBefore is int && data.rewardsBefore >= 0
+        && data.rewardsAfter is int && data.rewardsAfter >= 0
+        && isOptStr(data, 'reversedTxId', 128)
+        && isOptStr(data, 'reversalReason', 300)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidPurchaseLog(data) {
+      return data.keys().hasAll(['id', 'storeId', 'productId', 'productName', 'volumeMl', 'costPerMlDzd', 'totalCostDzd', 'supplierName', 'createdAt'])
+        && data.keys().hasOnly(['id', 'storeId', 'productId', 'productName', 'volumeMl', 'costPerMlDzd', 'totalCostDzd', 'supplierName', 'createdAt'])
+        && isValidId(data.id)
+        && isValidId(data.storeId)
+        && isValidId(data.productId)
+        && isStr(data.productName, 1, 150)
+        && data.volumeMl is int && data.volumeMl > 0
+        && data.costPerMlDzd is number && data.costPerMlDzd >= 0
+        && data.totalCostDzd is number && data.totalCostDzd >= 0
+        && isStr(data.supplierName, 1, 120)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidPlatformSettings(data) {
+      return data.keys().hasAll(['platformName', 'defaultLoyaltyTarget', 'allowNewMerchantApplications', 'updatedAt'])
+        && data.keys().hasOnly(['platformName', 'defaultLoyaltyTarget', 'supportEmail', 'allowNewMerchantApplications', 'updatedAt'])
+        && isStr(data.platformName, 2, 80)
+        && data.defaultLoyaltyTarget is int && data.defaultLoyaltyTarget >= 1 && data.defaultLoyaltyTarget <= 20
+        && isOptStr(data, 'supportEmail', 120)
+        && data.allowNewMerchantApplications is bool
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAuditLog(data) {
+      return data.keys().hasAll(['logId', 'actorUid', 'action', 'targetType', 'targetId', 'createdAt'])
+        && data.keys().hasOnly(['logId', 'actorUid', 'actorEmail', 'action', 'targetType', 'targetId', 'reason', 'createdAt'])
+        && isValidId(data.logId)
+        && isValidId(data.actorUid)
+        && isOptStr(data, 'actorEmail', 120)
+        && isStr(data.action, 2, 80)
+        && data.targetType in ['STORE', 'USER', 'TRANSACTION', 'PLATFORM']
+        && isValidId(data.targetId)
+        && isOptStr(data, 'reason', 400)
+        && data.createdAt is timestamp;
+    }
+
+    // -------------------------------------------------------------------------
+    // 3. Super Admins (console/bootstrap only)
+    // -------------------------------------------------------------------------
+    match /super_admins/{uid} {
+      allow get: if isValidId(uid) && (isOwner(uid) || isSuperAdmin());
+      allow list: if isSuperAdmin();
+      allow create, update, delete: if false;
+    }
+
+    // -------------------------------------------------------------------------
+    // 4. Users (PII Strictly Isolated)
+    // -------------------------------------------------------------------------
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isSuperAdmin());
+      allow list: if isSuperAdmin();
+
+      // Prevent self-assigning SUPER_ADMIN or ACTIVE MERCHANT or EMPLOYEE
+      allow create: if isValidId(userId)
+        && isOwner(userId)
+        && isValidUser(incoming())
+        && incoming().uid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          (incoming().role == 'CUSTOMER' && incoming().accountStatus == 'ACTIVE') ||
+          (incoming().role == 'MERCHANT' && incoming().accountStatus == 'PENDING_APPROVAL') ||
+          (isSuperAdmin() && incoming().role == 'SUPER_ADMIN' && incoming().accountStatus == 'ACTIVE')
+        );
+
+      allow update: if isValidId(userId)
+        && isValidUser(incoming())
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Super Admin can approve/reject/suspend/reactivate accounts
+          (isSuperAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['accountStatus', 'rejectionReason', 'role', 'storeId', 'updatedAt'])) ||
+          // Owner updates own profile/preferences/active store link (never role or accountStatus)
+          (isOwner(userId)
+            && incoming().role == existing().role
+            && incoming().accountStatus == existing().accountStatus
+            && incoming().diff(existing()).affectedKeys().hasOnly(['fullName', 'phoneNumber', 'photoUrl', 'preferredLang', 'preferredTheme', 'storeId', 'updatedAt'])) ||
+          // Verified Employee accepting a merchant invite sets role=EMPLOYEE & storeId atomically
+          (isOwner(userId)
+            && existing().role == 'CUSTOMER'
+            && incoming().role == 'EMPLOYEE'
+            && incoming().accountStatus == 'ACTIVE'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['role', 'storeId', 'updatedAt'])
+            && 'storeId' in incoming()
+            && existsAfter(/databases/$(database)/documents/stores/$(incoming().storeId)/employees/$(userId)))
+        );
+
+      allow delete: if false;
+
+      // Customer-private raw static QR token (zero access for staff or other users)
+      match /private_cards/{storeId} {
+        allow get: if isValidId(userId) && isValidId(storeId) && isOwner(userId);
+        allow list: if isOwner(userId);
+        allow create: if isValidId(userId) && isValidId(storeId)
+          && isOwner(userId)
+          && isValidPrivateCard(incoming())
+          && incoming().customerUid == userId
+          && incoming().storeId == storeId
+          && incoming().createdAt == request.time;
+        allow update, delete: if false;
+      }
+    }
+
+    // -------------------------------------------------------------------------
+    // 5. QR Token Hash Lookup Index (NO PII)
+    // -------------------------------------------------------------------------
+    match /qr_tokens/{tokenHash} {
+      allow get: if isSignedIn()
+        && tokenHash.matches('^[a-f0-9]{64}$')
+        && resource != null
+        && (isOwner(existing().customerUid) || isActiveStoreStaff(existing().storeId) || isSuperAdmin());
+      allow list: if false;
+
+      allow create: if isSignedIn()
+        && tokenHash.matches('^[a-f0-9]{64}$')
+        && isValidQrToken(incoming())
+        && incoming().tokenHash == tokenHash
+        && incoming().customerUid == request.auth.uid
+        && incoming().status == 'ACTIVE'
+        && incoming().createdAt == request.time
+        && storeExists(incoming().storeId)
+        && storeDoc(incoming().storeId).data.status == 'ACTIVE'
+        && existsAfter(/databases/$(database)/documents/stores/$(incoming().storeId)/customers/$(request.auth.uid));
+
+      allow update: if isSignedIn()
+        && isValidQrToken(incoming())
+        && incoming().tokenHash == existing().tokenHash
+        && incoming().storeId == existing().storeId
+        && incoming().customerUid == existing().customerUid
+        && incoming().createdAt == existing().createdAt
+        && (isSuperAdmin() || isActiveStoreMerchant(existing().storeId))
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status']);
+
+      allow delete: if false;
+    }
+
+    // -------------------------------------------------------------------------
+    // 6. Employee Invites (Created by Active Merchant Only)
+    // -------------------------------------------------------------------------
+    match /employee_invites/{inviteId} {
+      allow get: if isValidId(inviteId) && isSignedIn() && (
+        isSuperAdmin() ||
+        isActiveStoreMerchant(existing().storeId) ||
+        (isVerifiedEmail() && request.auth.token.email.lower() == existing().email)
+      );
+      allow list: if isSignedIn() && (
+        isSuperAdmin() ||
+        isActiveStoreMerchant(resource.data.storeId) ||
+        (isVerifiedEmail() && request.auth.token.email.lower() == resource.data.email)
+      );
+
+      allow create: if isValidId(inviteId)
+        && isValidInvite(incoming())
+        && incoming().inviteId == inviteId
+        && incoming().createdByUid == request.auth.uid
+        && incoming().status == 'PENDING'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && isActiveStoreMerchant(incoming().storeId);
+
+      allow update: if isValidId(inviteId)
+        && isValidInvite(incoming())
+        && incoming().inviteId == existing().inviteId
+        && incoming().storeId == existing().storeId
+        && incoming().email == existing().email
+        && incoming().createdByUid == existing().createdByUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (isActiveStoreMerchant(existing().storeId)
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'canSell', 'canRedeem', 'canScanStock', 'updatedAt'])) ||
+          (isVerifiedEmail()
+            && request.auth.token.email.lower() == existing().email
+            && existing().status == 'PENDING'
+            && incoming().status == 'ACCEPTED'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+            && existsAfter(/databases/$(database)/documents/stores/$(existing().storeId)/employees/$(request.auth.uid)))
+        );
+
+      allow delete: if false;
+    }
+
+    // -------------------------------------------------------------------------
+    // 7. Stores (Multi-Tenant Root)
+    // -------------------------------------------------------------------------
+    match /stores/{storeId} {
+      allow get: if isValidId(storeId) && isSignedIn();
+      allow list: if isSignedIn() && (
+        isSuperAdmin() ||
+        resource.data.status == 'ACTIVE' ||
+        resource.data.ownerUid == request.auth.uid
+      );
+
+      // Merchant creates independent store strictly in PENDING_APPROVAL state
+      allow create: if isValidId(storeId)
+        && isSignedIn()
+        && isValidStore(incoming())
+        && incoming().storeId == storeId
+        && incoming().ownerUid == request.auth.uid
+        && incoming().status == 'PENDING_APPROVAL'
+        && incoming().totalSalesCount == 0
+        && incoming().totalCustomersCount == 0
+        && incoming().totalLoyaltyOpsCount == 0
+        && incoming().totalRewardsIssued == 0
+        && incoming().totalRewardsRedeemed == 0
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isValidId(storeId)
+        && isValidStore(incoming())
+        && incoming().storeId == existing().storeId
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Super Admin approves/rejects/suspends/reactivates stores
+          (isSuperAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'rejectionReason', 'updatedAt'])) ||
+          // Active Merchant updates store branding, contact info, and 5+1 loyalty configuration
+          (isActiveStoreMerchant(storeId)
+            && incoming().status == existing().status
+            && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'ownerName', 'logoUrl', 'phone', 'whatsapp', 'email', 'address', 'workingHours', 'loyaltyRequiredPurchases', 'loyaltyRewardTitle', 'loyaltyTerms', 'updatedAt'])) ||
+          // Customer joining store increments totalCustomersCount by 1 atomically
+          (isSignedIn()
+            && existing().status == 'ACTIVE'
+            && incoming().totalCustomersCount == existing().totalCustomersCount + 1
+            && incoming().diff(existing()).affectedKeys().hasOnly(['totalCustomersCount', 'updatedAt'])) ||
+          // Active store staff recording a sale / loyalty op / reward atomically (monotonic non-decreasing counters)
+          (isActiveStoreStaff(storeId)
+            && incoming().totalSalesCount >= existing().totalSalesCount
+            && incoming().totalLoyaltyOpsCount >= existing().totalLoyaltyOpsCount
+            && incoming().totalRewardsIssued >= existing().totalRewardsIssued
+            && incoming().totalRewardsRedeemed >= existing().totalRewardsRedeemed
+            && incoming().diff(existing()).affectedKeys().hasOnly(['totalSalesCount', 'totalLoyaltyOpsCount', 'totalRewardsIssued', 'totalRewardsRedeemed', 'updatedAt']))
+        );
+
+      allow delete: if false;
+
+      // 7a. Store Employees
+      match /employees/{employeeUid} {
+        allow get: if isValidId(storeId) && isValidId(employeeUid) && isSignedIn() && (
+          isSuperAdmin() ||
+          isStoreOwner(storeId) ||
+          isOwner(employeeUid)
+        );
+        allow list: if isValidId(storeId) && (isSuperAdmin() || isStoreOwner(storeId));
+
+        allow create: if isValidId(storeId) && isValidId(employeeUid)
+          && isValidEmployee(incoming())
+          && incoming().storeId == storeId
+          && incoming().employeeUid == employeeUid
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && (
+            isActiveStoreMerchant(storeId) ||
+            isSuperAdmin() ||
+            (isOwner(employeeUid)
+              && isVerifiedEmail()
+              && incoming().email == request.auth.token.email.lower()
+              && incoming().status == 'ACTIVE'
+              && exists(/databases/$(database)/documents/employee_invites/$(storeId + '__' + request.auth.token.email.lower().replace('@', '_at_').replace('\\.', '_')))
+              && get(/databases/$(database)/documents/employee_invites/$(storeId + '__' + request.auth.token.email.lower().replace('@', '_at_').replace('\\.', '_'))).data.status == 'PENDING'
+              && getAfter(/databases/$(database)/documents/employee_invites/$(storeId + '__' + request.auth.token.email.lower().replace('@', '_at_').replace('\\.', '_'))).data.status == 'ACCEPTED')
+          );
+
+        allow update: if isValidId(storeId) && isValidId(employeeUid)
+          && isValidEmployee(incoming())
+          && incoming().storeId == existing().storeId
+          && incoming().employeeUid == existing().employeeUid
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (isActiveStoreMerchant(storeId) || isSuperAdmin())
+          && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'canSell', 'canRedeem', 'canScanStock', 'fullName', 'phoneNumber', 'updatedAt']);
+
+        allow delete: if false;
+      }
+
+      // 7b. Store Customer Loyalty Cards
+      match /customers/{customerUid} {
+        allow get: if isValidId(storeId) && isValidId(customerUid) && isSignedIn() && (
+          isOwner(customerUid) ||
+          isActiveStoreStaff(storeId) ||
+          isSuperAdmin()
+        );
+        allow list: if isValidId(storeId) && (isActiveStoreMerchant(storeId) || isSuperAdmin());
+
+        allow create: if isValidId(storeId) && isValidId(customerUid)
+          && isOwner(customerUid)
+          && storeExists(storeId)
+          && storeDoc(storeId).data.status == 'ACTIVE'
+          && isValidCustomerCard(incoming())
+          && incoming().customerUid == customerUid
+          && incoming().storeId == storeId
+          && incoming().eligiblePurchases == 0
+          && incoming().loyaltyBottleVolumesMl.size() == 0
+          && incoming().rewardsAvailable == 0
+          && incoming().rewardsRedeemedTotal == 0
+          && incoming().lifetimePurchases == 0
+          && incoming().status == 'ACTIVE'
+          && incoming().joinedAt == request.time
+          && incoming().updatedAt == request.time
+          && existsAfter(/databases/$(database)/documents/qr_tokens/$(incoming().qrTokenHash));
+
+        allow update: if isValidId(storeId) && isValidId(customerUid)
+          && isValidCustomerCard(incoming())
+          && incoming().customerUid == existing().customerUid
+          && incoming().storeId == existing().storeId
+          && incoming().qrTokenHash == existing().qrTokenHash
+          && incoming().joinedAt == existing().joinedAt
+          && incoming().updatedAt == request.time
+          && (
+            // Active staff commits verified loyalty purchase or reward redemption (never self-tampered by customer)
+            (isActiveStoreStaff(storeId)
+              && existing().status == 'ACTIVE'
+              && incoming().diff(existing()).affectedKeys().hasOnly(['eligiblePurchases', 'loyaltyBottleVolumesMl', 'rewardsAvailable', 'rewardsRedeemedTotal', 'lifetimePurchases', 'updatedAt'])) ||
+            // Merchant or Super Admin can suspend/reactivate card or reverse points
+            ((isActiveStoreMerchant(storeId) || isSuperAdmin())
+              && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'eligiblePurchases', 'loyaltyBottleVolumesMl', 'rewardsAvailable', 'rewardsRedeemedTotal', 'lifetimePurchases', 'updatedAt'])) ||
+            // Customer can only update their display name/photo (never loyalty counts or status)
+            (isOwner(customerUid)
+              && incoming().diff(existing()).affectedKeys().hasOnly(['fullName', 'photoUrl', 'updatedAt']))
+          );
+
+        allow delete: if false;
+      }
+
+      // 7c. Store Products (ml stock — non-financial fields readable by staff)
+      match /products/{productId} {
+        allow get, list: if isValidId(storeId) && (isActiveStoreStaff(storeId) || isSuperAdmin());
+        allow create: if isValidId(storeId) && isValidId(productId)
+          && isActiveStoreMerchant(storeId)
+          && isValidProduct(incoming())
+          && incoming().id == productId
+          && incoming().storeId == storeId
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isValidId(storeId) && isValidId(productId)
+          && isValidProduct(incoming())
+          && incoming().id == existing().id
+          && incoming().storeId == existing().storeId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            isActiveStoreMerchant(storeId) ||
+            (isActiveStoreEmployee(storeId)
+              && incoming().diff(existing()).affectedKeys().hasOnly(['stockMl', 'updatedAt'])
+              && incoming().stockMl <= existing().stockMl - 5
+              && incoming().stockMl >= existing().stockMl - 200)
+          );
+        allow delete: if isValidId(storeId) && isValidId(productId) && isActiveStoreMerchant(storeId);
+      }
+
+      // 7d. Merchant-ONLY Product Pricing (BLOCKED from Employees & Customers)
+      match /product_pricing/{productId} {
+        allow get, list: if isValidId(storeId) && (isActiveStoreMerchant(storeId) || isSuperAdmin());
+        allow create, update: if isValidId(storeId) && isValidId(productId)
+          && isActiveStoreMerchant(storeId)
+          && isValidPricing(incoming())
+          && incoming().productId == productId
+          && incoming().storeId == storeId
+          && incoming().updatedAt == request.time;
+        allow delete: if isValidId(storeId) && isValidId(productId) && isActiveStoreMerchant(storeId);
+      }
+
+      // 7e. Bottle Size Barcodes (5ml - 200ml)
+      match /bottle_sizes/{sizeId} {
+        allow get, list: if isValidId(storeId) && (isActiveStoreStaff(storeId) || isSuperAdmin());
+        allow create, update: if isValidId(storeId) && isValidId(sizeId)
+          && isActiveStoreMerchant(storeId)
+          && isValidBottleSize(incoming())
+          && incoming().id == sizeId
+          && incoming().storeId == storeId;
+        allow delete: if isValidId(storeId) && isValidId(sizeId) && isActiveStoreMerchant(storeId);
+      }
+
+      // 7f. Daily Offers
+      match /offers/{offerId} {
+        allow get: if isValidId(storeId) && isValidId(offerId) && isSignedIn() && (
+          existing().isActive == true || isActiveStoreStaff(storeId) || isSuperAdmin()
+        );
+        allow list: if isValidId(storeId) && isSignedIn() && (
+          resource.data.isActive == true || isActiveStoreStaff(storeId) || isSuperAdmin()
+        );
+        allow create: if isValidId(storeId) && isValidId(offerId)
+          && isActiveStoreMerchant(storeId)
+          && isValidOffer(incoming())
+          && incoming().id == offerId
+          && incoming().storeId == storeId
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isValidId(storeId) && isValidId(offerId)
+          && isActiveStoreMerchant(storeId)
+          && isValidOffer(incoming())
+          && incoming().id == existing().id
+          && incoming().storeId == existing().storeId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time;
+        allow delete: if isValidId(storeId) && isValidId(offerId) && isActiveStoreMerchant(storeId);
+      }
+
+      // 7g. Immutable Idempotent Loyalty Transactions
+      match /transactions/{txId} {
+        allow get: if isValidId(storeId) && isValidId(txId) && isSignedIn() && (
+          isSuperAdmin() ||
+          isActiveStoreMerchant(storeId) ||
+          (isActiveStoreEmployee(storeId) && existing().staffUid == request.auth.uid) ||
+          existing().customerUid == request.auth.uid
+        );
+        allow list: if isValidId(storeId) && isSignedIn() && (
+          isSuperAdmin() ||
+          isActiveStoreMerchant(storeId) ||
+          (isActiveStoreEmployee(storeId) && resource.data.staffUid == request.auth.uid) ||
+          resource.data.customerUid == request.auth.uid
+        );
+
+        // txId is the Idempotency Key; Firestore create fails if document already exists
+        allow create: if isValidId(storeId) && isValidId(txId)
+          && isValidTransaction(incoming())
+          && incoming().txId == txId
+          && incoming().storeId == storeId
+          && incoming().staffUid == request.auth.uid
+          && incoming().createdAt == request.time
+          && (
+            (isActiveStoreStaff(storeId) && incoming().type in ['PURCHASE', 'REWARD_REDEEM']) ||
+            ((isActiveStoreMerchant(storeId) || isSuperAdmin()) && incoming().type == 'REVERSAL')
+          );
+
+        allow update, delete: if false;
+      }
+
+      // 7h. Merchant-ONLY Supply Purchases (Financial Reports)
+      match /purchases/{purchaseId} {
+        allow get, list: if isValidId(storeId) && (isActiveStoreMerchant(storeId) || isSuperAdmin());
+        allow create: if isValidId(storeId) && isValidId(purchaseId)
+          && isActiveStoreMerchant(storeId)
+          && isValidPurchaseLog(incoming())
+          && incoming().id == purchaseId
+          && incoming().storeId == storeId
+          && incoming().createdAt == request.time;
+        allow update, delete: if false;
+      }
+    }
+
+    // -------------------------------------------------------------------------
+    // 8. Platform Settings & Immutable Admin Audit Logs
+    // -------------------------------------------------------------------------
+    match /platform_settings/{docId} {
+      allow get: if isValidId(docId) && isSignedIn();
+      allow list: if isSignedIn();
+      allow create, update: if isValidId(docId) && docId == 'config'
+        && isSuperAdmin()
+        && isValidPlatformSettings(incoming())
+        && incoming().updatedAt == request.time;
+      allow delete: if false;
+    }
+
+    match /admin_audit_logs/{logId} {
+      allow get, list: if isSuperAdmin();
+      allow create: if isValidId(logId)
+        && isSuperAdmin()
+        && isValidAuditLog(incoming())
+        && incoming().logId == logId
+        && incoming().actorUid == request.auth.uid
+        && incoming().createdAt == request.time;
+      allow update, delete: if false;
+    }
+  }
+}

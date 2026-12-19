@@ -1,0 +1,1336 @@
+import {
+  createUserWithEmailAndPassword,
+  sendPasswordResetEmail,
+  signInWithEmailAndPassword,
+  signInWithPopup,
+  signOut,
+  updateProfile,
+} from 'firebase/auth';
+import {
+  collection,
+  deleteDoc,
+  doc,
+  getDoc,
+  getDocs,
+  limit,
+  orderBy,
+  query,
+  runTransaction,
+  serverTimestamp,
+  setDoc,
+  updateDoc,
+  where,
+  writeBatch,
+  increment,
+} from 'firebase/firestore';
+import { auth, db, googleProvider, handleFirestoreError, OperationType } from './firebase';
+import {
+  buildInviteId,
+  generateIdempotencyKey,
+  generateShortCardId,
+  generateStaticQrToken,
+  generateStoreJoinCode,
+  normalizePhoneEmail,
+  sanitizeFirestoreId,
+  sha256Hex,
+} from './crypto';
+import type {
+  AdminAuditLogDoc,
+  AppLang,
+  AppTheme,
+  BottleSizeDoc,
+  CustomerCardDoc,
+  EmployeeDoc,
+  EmployeeInviteDoc,
+  LoyaltyTxDoc,
+  OfferDoc,
+  PlatformSettingsDoc,
+  PrivateCardSecretDoc,
+  ProductDoc,
+  ProductPricingDoc,
+  PurchaseLogDoc,
+  QrTokenIndexDoc,
+  StoreDoc,
+  UserProfile,
+  VerifiedQrPayload,
+} from '../types/dose';
+
+export const SUPER_ADMIN_EMAIL = 'walidpatron797@gmail.com';
+
+export function isSuperAdminEmail(email?: string | null, verified?: boolean): boolean {
+  return Boolean(
+    verified && email && email.trim().toLowerCase() === SUPER_ADMIN_EMAIL.toLowerCase(),
+  );
+}
+
+// ---------------------------------------------------------------------------
+// AUTH
+// ---------------------------------------------------------------------------
+export async function signInWithGooglePopup() {
+  return signInWithPopup(auth, googleProvider);
+}
+
+export async function signInWithPhoneAndPassword(phone: string, password: string) {
+  const email = normalizePhoneEmail(phone);
+  return signInWithEmailAndPassword(auth, email, password);
+}
+
+export async function registerWithPhoneAndPassword(
+  fullName: string,
+  phone: string,
+  password: string,
+) {
+  const email = normalizePhoneEmail(phone);
+  const cred = await createUserWithEmailAndPassword(auth, email, password);
+  await updateProfile(cred.user, { displayName: fullName.trim() });
+  return cred;
+}
+
+export async function sendAccountPasswordReset(emailOrPhone: string) {
+  const target = emailOrPhone.includes('@')
+    ? emailOrPhone.trim()
+    : normalizePhoneEmail(emailOrPhone);
+  return sendPasswordResetEmail(auth, target);
+}
+
+export async function signOutAccount() {
+  return signOut(auth);
+}
+
+// ---------------------------------------------------------------------------
+// USER PROFILES & ONBOARDING
+// ---------------------------------------------------------------------------
+export async function getUserProfile(uid: string): Promise<UserProfile | null> {
+  const path = `users/${uid}`;
+  try {
+    const snap = await getDoc(doc(db, 'users', uid));
+    return snap.exists() ? (snap.data() as UserProfile) : null;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, path);
+  }
+}
+
+export async function createOrEnsureSuperAdminProfile(
+  uid: string,
+  fullName: string,
+  email: string,
+  photoUrl?: string,
+  lang: AppLang = 'ar',
+  theme: AppTheme = 'dark',
+): Promise<UserProfile> {
+  const existing = await getUserProfile(uid);
+  if (existing) return existing;
+  const path = `users/${uid}`;
+  const payload = {
+    uid,
+    fullName: fullName.trim().slice(0, 80) || 'Super Admin',
+    email: email.trim().toLowerCase().slice(0, 120),
+    ...(photoUrl ? { photoUrl: photoUrl.slice(0, 500) } : {}),
+    role: 'SUPER_ADMIN' as const,
+    accountStatus: 'ACTIVE' as const,
+    preferredLang: lang,
+    preferredTheme: theme,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+  try {
+    await setDoc(doc(db, 'users', uid), payload);
+    return (await getUserProfile(uid))!;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function createCustomerProfile(params: {
+  uid: string;
+  fullName: string;
+  email: string;
+  phoneNumber?: string;
+  photoUrl?: string;
+  lang?: AppLang;
+  theme?: AppTheme;
+}): Promise<UserProfile> {
+  const path = `users/${params.uid}`;
+  const payload = {
+    uid: params.uid,
+    fullName: params.fullName.trim().slice(0, 80),
+    email: params.email.trim().toLowerCase().slice(0, 120),
+    ...(params.phoneNumber?.trim() ? { phoneNumber: params.phoneNumber.trim().slice(0, 30) } : {}),
+    ...(params.photoUrl?.trim() ? { photoUrl: params.photoUrl.trim().slice(0, 500) } : {}),
+    role: 'CUSTOMER' as const,
+    accountStatus: 'ACTIVE' as const,
+    preferredLang: params.lang ?? 'ar',
+    preferredTheme: params.theme ?? 'dark',
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+  try {
+    await setDoc(doc(db, 'users', params.uid), payload);
+    return (await getUserProfile(params.uid))!;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+/**
+ * Creates a MERCHANT profile strictly in PENDING_APPROVAL state alongside
+ * an independent store space also strictly in PENDING_APPROVAL state.
+ */
+export async function submitMerchantApplication(params: {
+  uid: string;
+  ownerName: string;
+  email: string;
+  phoneNumber: string;
+  storeName: string;
+  address?: string;
+  whatsapp?: string;
+  workingHours?: string;
+  photoUrl?: string;
+  lang?: AppLang;
+  theme?: AppTheme;
+}): Promise<{ profile: UserProfile; store: StoreDoc }> {
+  const storeId = sanitizeFirestoreId(`store_${params.uid.slice(0, 10)}_${Date.now()}`);
+  const joinCode = generateStoreJoinCode();
+  const batch = writeBatch(db);
+
+  batch.set(doc(db, 'users', params.uid), {
+    uid: params.uid,
+    fullName: params.ownerName.trim().slice(0, 80),
+    email: params.email.trim().toLowerCase().slice(0, 120),
+    ...(params.phoneNumber.trim() ? { phoneNumber: params.phoneNumber.trim().slice(0, 30) } : {}),
+    ...(params.photoUrl?.trim() ? { photoUrl: params.photoUrl.trim().slice(0, 500) } : {}),
+    role: 'MERCHANT',
+    accountStatus: 'PENDING_APPROVAL',
+    storeId,
+    preferredLang: params.lang ?? 'ar',
+    preferredTheme: params.theme ?? 'dark',
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  });
+
+  batch.set(doc(db, 'stores', storeId), {
+    storeId,
+    ownerUid: params.uid,
+    name: params.storeName.trim().slice(0, 100),
+    ownerName: params.ownerName.trim().slice(0, 80),
+    ...(params.phoneNumber.trim() ? { phone: params.phoneNumber.trim().slice(0, 30) } : {}),
+    ...(params.whatsapp?.trim() ? { whatsapp: params.whatsapp.trim().slice(0, 30) } : {}),
+    email: params.email.trim().toLowerCase().slice(0, 120),
+    ...(params.address?.trim() ? { address: params.address.trim().slice(0, 200) } : {}),
+    ...(params.workingHours?.trim() ? { workingHours: params.workingHours.trim().slice(0, 100) } : {}),
+    status: 'PENDING_APPROVAL',
+    loyaltyRequiredPurchases: 5,
+    loyaltyRewardTitle: 'قارورة عطر مجانية (متوسط آخر 5 مشتريات)',
+    loyaltyTerms: 'اجمع 5 مشتريات مدفوعة مؤهلة للحصول على قارورة مجانية واحدة. الهدايا المجانية لا تُحتسب ضمن الدورة الجديدة.',
+    joinCode,
+    totalSalesCount: 0,
+    totalCustomersCount: 0,
+    totalLoyaltyOpsCount: 0,
+    totalRewardsIssued: 0,
+    totalRewardsRedeemed: 0,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  });
+
+  try {
+    await batch.commit();
+    const profile = (await getUserProfile(params.uid))!;
+    const store = (await getStoreById(storeId))!;
+    return { profile, store };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `stores/${storeId}`);
+  }
+}
+
+export async function updateUserSettings(
+  uid: string,
+  updates: Partial<Pick<UserProfile, 'fullName' | 'phoneNumber' | 'preferredLang' | 'preferredTheme' | 'storeId'>>,
+) {
+  const path = `users/${uid}`;
+  const clean: Record<string, unknown> = { updatedAt: serverTimestamp() };
+  if (updates.fullName !== undefined) clean.fullName = updates.fullName.trim().slice(0, 80);
+  if (updates.phoneNumber !== undefined) clean.phoneNumber = updates.phoneNumber.trim().slice(0, 30);
+  if (updates.preferredLang !== undefined) clean.preferredLang = updates.preferredLang;
+  if (updates.preferredTheme !== undefined) clean.preferredTheme = updates.preferredTheme;
+  if (updates.storeId !== undefined) clean.storeId = updates.storeId;
+  try {
+    await updateDoc(doc(db, 'users', uid), clean);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// EMPLOYEE INVITE CLAIMING
+// ---------------------------------------------------------------------------
+export async function findPendingInvitesByEmail(email: string): Promise<EmployeeInviteDoc[]> {
+  const normalized = email.trim().toLowerCase();
+  const path = 'employee_invites';
+  try {
+    const q = query(
+      collection(db, path),
+      where('email', '==', normalized),
+      where('status', '==', 'PENDING'),
+      limit(10),
+    );
+    const snap = await getDocs(q);
+    return snap.docs.map((d) => d.data() as EmployeeInviteDoc);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export async function acceptEmployeeInvite(
+  userProfile: UserProfile,
+  invite: EmployeeInviteDoc,
+): Promise<UserProfile> {
+  const inviteRef = doc(db, 'employee_invites', invite.inviteId);
+  const employeeRef = doc(db, 'stores', invite.storeId, 'employees', userProfile.uid);
+  const userRef = doc(db, 'users', userProfile.uid);
+
+  const batch = writeBatch(db);
+  batch.update(inviteRef, {
+    status: 'ACCEPTED',
+    updatedAt: serverTimestamp(),
+  });
+  batch.set(employeeRef, {
+    employeeUid: userProfile.uid,
+    storeId: invite.storeId,
+    fullName: userProfile.fullName,
+    email: userProfile.email.toLowerCase(),
+    ...(userProfile.phoneNumber ? { phoneNumber: userProfile.phoneNumber } : {}),
+    status: 'ACTIVE',
+    canSell: invite.canSell,
+    canRedeem: invite.canRedeem,
+    canScanStock: invite.canScanStock,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  });
+  batch.update(userRef, {
+    role: 'EMPLOYEE',
+    storeId: invite.storeId,
+    updatedAt: serverTimestamp(),
+  });
+
+  try {
+    await batch.commit();
+    return (await getUserProfile(userProfile.uid))!;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `stores/${invite.storeId}/employees/${userProfile.uid}`);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// STORES & CUSTOMER DIGITAL CARDS (STATIC UNIQUE HASHED QR)
+// ---------------------------------------------------------------------------
+export async function getStoreById(storeId: string): Promise<StoreDoc | null> {
+  const path = `stores/${storeId}`;
+  try {
+    const snap = await getDoc(doc(db, 'stores', storeId));
+    return snap.exists() ? (snap.data() as StoreDoc) : null;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, path);
+  }
+}
+
+export async function listActiveStores(): Promise<StoreDoc[]> {
+  const path = 'stores';
+  try {
+    const q = query(collection(db, path), where('status', '==', 'ACTIVE'), limit(50));
+    const snap = await getDocs(q);
+    return snap.docs.map((d) => d.data() as StoreDoc);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export async function findStoreByJoinCode(code: string): Promise<StoreDoc | null> {
+  const normalized = code.trim().toUpperCase();
+  const path = 'stores';
+  try {
+    const q = query(
+      collection(db, path),
+      where('status', '==', 'ACTIVE'),
+      where('joinCode', '==', normalized),
+      limit(1),
+    );
+    const snap = await getDocs(q);
+    return snap.empty ? null : (snap.docs[0].data() as StoreDoc);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export async function getCustomerCard(
+  storeId: string,
+  customerUid: string,
+): Promise<CustomerCardDoc | null> {
+  const path = `stores/${storeId}/customers/${customerUid}`;
+  try {
+    const snap = await getDoc(doc(db, 'stores', storeId, 'customers', customerUid));
+    return snap.exists() ? (snap.data() as CustomerCardDoc) : null;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, path);
+  }
+}
+
+export async function getPrivateCardSecret(
+  customerUid: string,
+  storeId: string,
+): Promise<PrivateCardSecretDoc | null> {
+  const path = `users/${customerUid}/private_cards/${storeId}`;
+  try {
+    const snap = await getDoc(doc(db, 'users', customerUid, 'private_cards', storeId));
+    return snap.exists() ? (snap.data() as PrivateCardSecretDoc) : null;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, path);
+  }
+}
+
+/**
+ * Joins an ACTIVE store and atomically creates:
+ * 1. Owner-only raw static random QR token (`users/{uid}/private_cards/{storeId}`)
+ * 2. Hash lookup index (`qr_tokens/{sha256Hash}`) with ZERO PII
+ * 3. Store-scoped loyalty card (`stores/{storeId}/customers/{uid}`)
+ * 4. Increments store `totalCustomersCount`
+ * 5. Links `user.storeId`
+ */
+export async function joinStoreAndCreateCard(
+  profile: UserProfile,
+  storeId: string,
+): Promise<{ card: CustomerCardDoc; secret: PrivateCardSecretDoc }> {
+  const existingCard = await getCustomerCard(storeId, profile.uid);
+  const existingSecret = await getPrivateCardSecret(profile.uid, storeId);
+  if (existingCard && existingSecret) {
+    if (profile.storeId !== storeId) {
+      await updateUserSettings(profile.uid, { storeId });
+    }
+    return { card: existingCard, secret: existingSecret };
+  }
+
+  const rawToken = generateStaticQrToken();
+  const tokenHash = await sha256Hex(rawToken);
+  const shortCardId = generateShortCardId();
+
+  const batch = writeBatch(db);
+  batch.set(doc(db, 'users', profile.uid, 'private_cards', storeId), {
+    storeId,
+    customerUid: profile.uid,
+    qrToken: rawToken,
+    qrTokenHash: tokenHash,
+    shortCardId,
+    createdAt: serverTimestamp(),
+  });
+  batch.set(doc(db, 'qr_tokens', tokenHash), {
+    tokenHash,
+    storeId,
+    customerUid: profile.uid,
+    shortCardId,
+    status: 'ACTIVE',
+    createdAt: serverTimestamp(),
+  });
+  batch.set(doc(db, 'stores', storeId, 'customers', profile.uid), {
+    customerUid: profile.uid,
+    storeId,
+    fullName: profile.fullName,
+    ...(profile.photoUrl ? { photoUrl: profile.photoUrl } : {}),
+    shortCardId,
+    qrTokenHash: tokenHash,
+    eligiblePurchases: 0,
+    loyaltyBottleVolumesMl: [],
+    rewardsAvailable: 0,
+    rewardsRedeemedTotal: 0,
+    lifetimePurchases: 0,
+    status: 'ACTIVE',
+    joinedAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  });
+  batch.update(doc(db, 'stores', storeId), {
+    totalCustomersCount: increment(1),
+    updatedAt: serverTimestamp(),
+  });
+  batch.update(doc(db, 'users', profile.uid), {
+    storeId,
+    updatedAt: serverTimestamp(),
+  });
+
+  try {
+    await batch.commit();
+    return {
+      card: (await getCustomerCard(storeId, profile.uid))!,
+      secret: (await getPrivateCardSecret(profile.uid, storeId))!,
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `stores/${storeId}/customers/${profile.uid}`);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// QR VERIFICATION & ATOMIC 5+1 TRANSACTIONS (WITH IDEMPOTENCY KEYS)
+// ---------------------------------------------------------------------------
+export async function verifyScannedQrToken(
+  rawScannedValue: string,
+  expectedStoreId: string,
+): Promise<VerifiedQrPayload> {
+  const cleaned = rawScannedValue.trim();
+  if (!cleaned || cleaned.length < 16) {
+    throw new Error('INVALID_QR_FORMAT');
+  }
+
+  const tokenHash = await sha256Hex(cleaned);
+  let indexSnap;
+  try {
+    indexSnap = await getDoc(doc(db, 'qr_tokens', tokenHash));
+  } catch {
+    throw new Error('QR_NOT_FOUND_OR_DENIED');
+  }
+  if (!indexSnap.exists()) {
+    throw new Error('QR_NOT_FOUND');
+  }
+
+  const indexData = indexSnap.data() as QrTokenIndexDoc;
+  if (indexData.status !== 'ACTIVE') {
+    throw new Error('QR_REVOKED');
+  }
+  if (indexData.storeId !== expectedStoreId) {
+    throw new Error('WRONG_STORE');
+  }
+
+  const [store, card] = await Promise.all([
+    getStoreById(expectedStoreId),
+    getCustomerCard(expectedStoreId, indexData.customerUid),
+  ]);
+  if (!store || store.status !== 'ACTIVE') {
+    throw new Error('STORE_INACTIVE');
+  }
+  if (!card || card.status !== 'ACTIVE') {
+    throw new Error('CARD_SUSPENDED');
+  }
+
+  const vols = card.loyaltyBottleVolumesMl ?? [];
+  const averageVolumeMl =
+    vols.length > 0
+      ? Math.max(5, Math.min(200, Math.round(vols.reduce((s, v) => s + v, 0) / vols.length)))
+      : 30;
+  const remainingForReward = Math.max(0, store.loyaltyRequiredPurchases - card.eligiblePurchases);
+
+  return {
+    tokenHash,
+    store,
+    card,
+    averageVolumeMl,
+    remainingForReward,
+  };
+}
+
+/**
+ * Commits ONE eligible paid purchase using an Atomic Firestore Transaction + Idempotency Key.
+ * Re-submitting with the same `idempotencyKey` is guaranteed to reject cleanly without double-counting.
+ */
+export async function commitLoyaltyPurchaseAtomic(params: {
+  storeId: string;
+  customerUid: string;
+  staffProfile: UserProfile;
+  idempotencyKey: string;
+  productId?: string;
+  productName?: string;
+  volumeMl?: number;
+  bottleSizeBarcode?: string;
+}): Promise<{ tx: LoyaltyTxDoc; rewardUnlocked: boolean }> {
+  const txRef = doc(db, 'stores', params.storeId, 'transactions', params.idempotencyKey);
+  const storeRef = doc(db, 'stores', params.storeId);
+  const cardRef = doc(db, 'stores', params.storeId, 'customers', params.customerUid);
+
+  try {
+    return await runTransaction(db, async (transaction) => {
+      const existingTx = await transaction.get(txRef);
+      if (existingTx.exists()) {
+        throw new Error('DUPLICATE_TRANSACTION');
+      }
+
+      const [storeSnap, cardSnap] = await Promise.all([
+        transaction.get(storeRef),
+        transaction.get(cardRef),
+      ]);
+      if (!storeSnap.exists()) throw new Error('STORE_NOT_FOUND');
+      if (!cardSnap.exists()) throw new Error('CARD_NOT_FOUND');
+
+      const store = storeSnap.data() as StoreDoc;
+      const card = cardSnap.data() as CustomerCardDoc;
+
+      if (store.status !== 'ACTIVE') throw new Error('STORE_INACTIVE');
+      if (card.status !== 'ACTIVE') throw new Error('CARD_SUSPENDED');
+
+      // Optional product stock deduction (5 - 200 ml)
+      const safeVol =
+        params.volumeMl !== undefined
+          ? Math.max(5, Math.min(200, Math.round(params.volumeMl)))
+          : undefined;
+      if (params.productId && safeVol !== undefined) {
+        const prodRef = doc(db, 'stores', params.storeId, 'products', params.productId);
+        const prodSnap = await transaction.get(prodRef);
+        if (!prodSnap.exists()) throw new Error('PRODUCT_NOT_FOUND');
+        const prod = prodSnap.data() as ProductDoc;
+        if (prod.stockMl < safeVol) throw new Error('INSUFFICIENT_STOCK');
+        transaction.update(prodRef, {
+          stockMl: prod.stockMl - safeVol,
+          updatedAt: serverTimestamp(),
+        });
+      }
+
+      const target = store.loyaltyRequiredPurchases || 5;
+      const eligibleBefore = card.eligiblePurchases;
+      const rewardsBefore = card.rewardsAvailable;
+
+      let eligibleAfter = eligibleBefore + 1;
+      let rewardsAfter = rewardsBefore;
+      let rewardUnlocked = false;
+      const nextVolumes = [...(card.loyaltyBottleVolumesMl ?? []), safeVol ?? 30].slice(-5);
+
+      if (eligibleAfter >= target) {
+        eligibleAfter = 0;
+        rewardsAfter = rewardsBefore + 1;
+        rewardUnlocked = true;
+      }
+
+      transaction.update(cardRef, {
+        eligiblePurchases: eligibleAfter,
+        loyaltyBottleVolumesMl: nextVolumes,
+        rewardsAvailable: rewardsAfter,
+        lifetimePurchases: card.lifetimePurchases + 1,
+        updatedAt: serverTimestamp(),
+      });
+
+      transaction.update(storeRef, {
+        totalSalesCount: store.totalSalesCount + 1,
+        totalLoyaltyOpsCount: store.totalLoyaltyOpsCount + 1,
+        totalRewardsIssued: store.totalRewardsIssued + (rewardUnlocked ? 1 : 0),
+        updatedAt: serverTimestamp(),
+      });
+
+      const txData = {
+        txId: params.idempotencyKey,
+        storeId: params.storeId,
+        customerUid: params.customerUid,
+        customerName: card.fullName,
+        shortCardId: card.shortCardId,
+        staffUid: params.staffProfile.uid,
+        staffName: params.staffProfile.fullName,
+        staffRole:
+          params.staffProfile.role === 'MERCHANT' || params.staffProfile.role === 'SUPER_ADMIN'
+            ? params.staffProfile.role
+            : ('EMPLOYEE' as const),
+        type: 'PURCHASE' as const,
+        ...(params.productId ? { productId: params.productId } : {}),
+        ...(params.productName ? { productName: params.productName.slice(0, 150) } : {}),
+        ...(safeVol !== undefined ? { volumeMl: safeVol } : {}),
+        ...(params.bottleSizeBarcode ? { bottleSizeBarcode: params.bottleSizeBarcode.slice(0, 64) } : {}),
+        isFreeGift: false,
+        eligibleBefore,
+        eligibleAfter,
+        rewardsBefore,
+        rewardsAfter,
+        createdAt: serverTimestamp(),
+      };
+      transaction.set(txRef, txData);
+
+      return { tx: txData as unknown as LoyaltyTxDoc, rewardUnlocked };
+    });
+  } catch (error) {
+    if (error instanceof Error && ['DUPLICATE_TRANSACTION', 'INSUFFICIENT_STOCK', 'STORE_INACTIVE', 'CARD_SUSPENDED', 'PRODUCT_NOT_FOUND'].includes(error.message)) {
+      throw error;
+    }
+    handleFirestoreError(error, OperationType.WRITE, `stores/${params.storeId}/transactions/${params.idempotencyKey}`);
+  }
+}
+
+/**
+ * Redeems ONE earned free reward atomically with Idempotency Key.
+ * Free gifts NEVER increment eligiblePurchases.
+ */
+export async function commitRewardRedemptionAtomic(params: {
+  storeId: string;
+  customerUid: string;
+  staffProfile: UserProfile;
+  idempotencyKey: string;
+  volumeMl?: number;
+}): Promise<LoyaltyTxDoc> {
+  const txRef = doc(db, 'stores', params.storeId, 'transactions', params.idempotencyKey);
+  const storeRef = doc(db, 'stores', params.storeId);
+  const cardRef = doc(db, 'stores', params.storeId, 'customers', params.customerUid);
+
+  try {
+    return await runTransaction(db, async (transaction) => {
+      const existingTx = await transaction.get(txRef);
+      if (existingTx.exists()) throw new Error('DUPLICATE_TRANSACTION');
+
+      const [storeSnap, cardSnap] = await Promise.all([
+        transaction.get(storeRef),
+        transaction.get(cardRef),
+      ]);
+      if (!storeSnap.exists() || !cardSnap.exists()) throw new Error('NOT_FOUND');
+
+      const store = storeSnap.data() as StoreDoc;
+      const card = cardSnap.data() as CustomerCardDoc;
+
+      if (store.status !== 'ACTIVE') throw new Error('STORE_INACTIVE');
+      if (card.status !== 'ACTIVE') throw new Error('CARD_SUSPENDED');
+      if (card.rewardsAvailable < 1) throw new Error('NO_REWARD_AVAILABLE');
+
+      const eligibleBefore = card.eligiblePurchases;
+      const rewardsBefore = card.rewardsAvailable;
+      const rewardsAfter = rewardsBefore - 1;
+
+      transaction.update(cardRef, {
+        rewardsAvailable: rewardsAfter,
+        rewardsRedeemedTotal: card.rewardsRedeemedTotal + 1,
+        loyaltyBottleVolumesMl: [],
+        updatedAt: serverTimestamp(),
+      });
+
+      transaction.update(storeRef, {
+        totalLoyaltyOpsCount: store.totalLoyaltyOpsCount + 1,
+        totalRewardsRedeemed: store.totalRewardsRedeemed + 1,
+        updatedAt: serverTimestamp(),
+      });
+
+      const safeVol =
+        params.volumeMl !== undefined
+          ? Math.max(5, Math.min(200, Math.round(params.volumeMl)))
+          : undefined;
+
+      const txData = {
+        txId: params.idempotencyKey,
+        storeId: params.storeId,
+        customerUid: params.customerUid,
+        customerName: card.fullName,
+        shortCardId: card.shortCardId,
+        staffUid: params.staffProfile.uid,
+        staffName: params.staffProfile.fullName,
+        staffRole:
+          params.staffProfile.role === 'MERCHANT' || params.staffProfile.role === 'SUPER_ADMIN'
+            ? params.staffProfile.role
+            : ('EMPLOYEE' as const),
+        type: 'REWARD_REDEEM' as const,
+        productName: store.loyaltyRewardTitle.slice(0, 150),
+        ...(safeVol !== undefined ? { volumeMl: safeVol } : {}),
+        isFreeGift: true,
+        eligibleBefore,
+        eligibleAfter: eligibleBefore, // Free gift never counts as eligible purchase
+        rewardsBefore,
+        rewardsAfter,
+        createdAt: serverTimestamp(),
+      };
+      transaction.set(txRef, txData);
+      return txData as unknown as LoyaltyTxDoc;
+    });
+  } catch (error) {
+    if (error instanceof Error && ['DUPLICATE_TRANSACTION', 'NO_REWARD_AVAILABLE', 'STORE_INACTIVE', 'CARD_SUSPENDED'].includes(error.message)) {
+      throw error;
+    }
+    handleFirestoreError(error, OperationType.WRITE, `stores/${params.storeId}/transactions/${params.idempotencyKey}`);
+  }
+}
+
+export async function reverseTransactionAtomic(params: {
+  storeId: string;
+  originalTx: LoyaltyTxDoc;
+  actorProfile: UserProfile;
+  reason: string;
+}): Promise<void> {
+  const reversalKey = generateIdempotencyKey('rev');
+  const revRef = doc(db, 'stores', params.storeId, 'transactions', reversalKey);
+  const cardRef = doc(db, 'stores', params.storeId, 'customers', params.originalTx.customerUid);
+
+  try {
+    await runTransaction(db, async (transaction) => {
+      const cardSnap = await transaction.get(cardRef);
+      if (!cardSnap.exists()) throw new Error('CARD_NOT_FOUND');
+      const card = cardSnap.data() as CustomerCardDoc;
+
+      const eligibleBefore = card.eligiblePurchases;
+      const rewardsBefore = card.rewardsAvailable;
+      let eligibleAfter = eligibleBefore;
+      let rewardsAfter = rewardsBefore;
+
+      if (params.originalTx.type === 'PURCHASE') {
+        if (eligibleBefore > 0) {
+          eligibleAfter = eligibleBefore - 1;
+        } else if (rewardsBefore > 0 && params.originalTx.rewardsAfter > params.originalTx.rewardsBefore) {
+          rewardsAfter = rewardsBefore - 1;
+          eligibleAfter = params.originalTx.eligibleBefore;
+        }
+      } else if (params.originalTx.type === 'REWARD_REDEEM') {
+        rewardsAfter = rewardsBefore + 1;
+      }
+
+      transaction.update(cardRef, {
+        eligiblePurchases: eligibleAfter,
+        rewardsAvailable: rewardsAfter,
+        updatedAt: serverTimestamp(),
+      });
+
+      transaction.set(revRef, {
+        txId: reversalKey,
+        storeId: params.storeId,
+        customerUid: params.originalTx.customerUid,
+        customerName: card.fullName,
+        shortCardId: card.shortCardId,
+        staffUid: params.actorProfile.uid,
+        staffName: params.actorProfile.fullName,
+        staffRole:
+          params.actorProfile.role === 'SUPER_ADMIN' ? 'SUPER_ADMIN' : 'MERCHANT',
+        type: 'REVERSAL',
+        isFreeGift: false,
+        eligibleBefore,
+        eligibleAfter,
+        rewardsBefore,
+        rewardsAfter,
+        reversedTxId: params.originalTx.txId,
+        reversalReason: params.reason.trim().slice(0, 300) || 'تصحيح إداري',
+        createdAt: serverTimestamp(),
+      });
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `stores/${params.storeId}/transactions/${reversalKey}`);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// LISTING & QUERIES (BOUNDED WITH LIMIT)
+// ---------------------------------------------------------------------------
+export async function listStoreCustomers(storeId: string): Promise<CustomerCardDoc[]> {
+  const path = `stores/${storeId}/customers`;
+  try {
+    const snap = await getDocs(query(collection(db, path), orderBy('updatedAt', 'desc'), limit(100)));
+    return snap.docs.map((d) => d.data() as CustomerCardDoc);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export async function listStoreEmployees(storeId: string): Promise<EmployeeDoc[]> {
+  const path = `stores/${storeId}/employees`;
+  try {
+    const snap = await getDocs(query(collection(db, path), limit(50)));
+    return snap.docs.map((d) => d.data() as EmployeeDoc);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export async function listStoreInvites(storeId: string): Promise<EmployeeInviteDoc[]> {
+  const path = 'employee_invites';
+  try {
+    const snap = await getDocs(
+      query(collection(db, path), where('storeId', '==', storeId), limit(50)),
+    );
+    return snap.docs.map((d) => d.data() as EmployeeInviteDoc);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export async function listStoreProducts(storeId: string): Promise<ProductDoc[]> {
+  const path = `stores/${storeId}/products`;
+  try {
+    const snap = await getDocs(query(collection(db, path), limit(100)));
+    return snap.docs.map((d) => d.data() as ProductDoc);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export async function listStoreProductPricing(storeId: string): Promise<ProductPricingDoc[]> {
+  const path = `stores/${storeId}/product_pricing`;
+  try {
+    const snap = await getDocs(query(collection(db, path), limit(100)));
+    return snap.docs.map((d) => d.data() as ProductPricingDoc);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export async function listStoreBottleSizes(storeId: string): Promise<BottleSizeDoc[]> {
+  const path = `stores/${storeId}/bottle_sizes`;
+  try {
+    const snap = await getDocs(query(collection(db, path), limit(50)));
+    return snap.docs
+      .map((d) => d.data() as BottleSizeDoc)
+      .sort((a, b) => a.volumeMl - b.volumeMl);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export async function listStoreOffers(storeId: string, onlyActive = false): Promise<OfferDoc[]> {
+  const path = `stores/${storeId}/offers`;
+  try {
+    const q = onlyActive
+      ? query(collection(db, path), where('isActive', '==', true), limit(50))
+      : query(collection(db, path), limit(50));
+    const snap = await getDocs(q);
+    return snap.docs.map((d) => d.data() as OfferDoc);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export async function listStoreTransactions(
+  storeId: string,
+  filter?: { customerUid?: string; staffUid?: string },
+): Promise<LoyaltyTxDoc[]> {
+  const path = `stores/${storeId}/transactions`;
+  try {
+    const constraints = [];
+    if (filter?.customerUid) constraints.push(where('customerUid', '==', filter.customerUid));
+    if (filter?.staffUid) constraints.push(where('staffUid', '==', filter.staffUid));
+    constraints.push(limit(100));
+    const snap = await getDocs(query(collection(db, path), ...constraints));
+    return snap.docs
+      .map((d) => d.data() as LoyaltyTxDoc)
+      .sort((a, b) => (b.createdAt?.toMillis() ?? 0) - (a.createdAt?.toMillis() ?? 0));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+export async function listStorePurchases(storeId: string): Promise<PurchaseLogDoc[]> {
+  const path = `stores/${storeId}/purchases`;
+  try {
+    const snap = await getDocs(query(collection(db, path), limit(100)));
+    return snap.docs
+      .map((d) => d.data() as PurchaseLogDoc)
+      .sort((a, b) => (b.createdAt?.toMillis() ?? 0) - (a.createdAt?.toMillis() ?? 0));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// MERCHANT MANAGEMENT ACTIONS
+// ---------------------------------------------------------------------------
+export async function updateStoreDetails(
+  storeId: string,
+  updates: Partial<
+    Pick<
+      StoreDoc,
+      | 'name'
+      | 'ownerName'
+      | 'logoUrl'
+      | 'phone'
+      | 'whatsapp'
+      | 'email'
+      | 'address'
+      | 'workingHours'
+      | 'loyaltyRequiredPurchases'
+      | 'loyaltyRewardTitle'
+      | 'loyaltyTerms'
+    >
+  >,
+) {
+  const clean: Record<string, unknown> = { updatedAt: serverTimestamp() };
+  Object.entries(updates).forEach(([k, v]) => {
+    if (v !== undefined) clean[k] = typeof v === 'string' ? v.trim() : v;
+  });
+  try {
+    await updateDoc(doc(db, 'stores', storeId), clean);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `stores/${storeId}`);
+  }
+}
+
+export async function createEmployeeInvite(params: {
+  store: StoreDoc;
+  merchantUid: string;
+  email: string;
+  fullName: string;
+  phoneNumber?: string;
+  canSell: boolean;
+  canRedeem: boolean;
+  canScanStock: boolean;
+}): Promise<EmployeeInviteDoc> {
+  const normalizedEmail = params.email.trim().toLowerCase();
+  const inviteId = buildInviteId(params.store.storeId, normalizedEmail);
+  const data = {
+    inviteId,
+    storeId: params.store.storeId,
+    storeName: params.store.name,
+    email: normalizedEmail,
+    fullName: params.fullName.trim().slice(0, 80),
+    ...(params.phoneNumber?.trim() ? { phoneNumber: params.phoneNumber.trim().slice(0, 30) } : {}),
+    canSell: params.canSell,
+    canRedeem: params.canRedeem,
+    canScanStock: params.canScanStock,
+    status: 'PENDING' as const,
+    createdByUid: params.merchantUid,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+  try {
+    await setDoc(doc(db, 'employee_invites', inviteId), data);
+    return data as unknown as EmployeeInviteDoc;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, `employee_invites/${inviteId}`);
+  }
+}
+
+export async function revokeEmployeeInvite(inviteId: string) {
+  try {
+    await updateDoc(doc(db, 'employee_invites', inviteId), {
+      status: 'REVOKED',
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `employee_invites/${inviteId}`);
+  }
+}
+
+export async function updateEmployeeRecord(
+  storeId: string,
+  employeeUid: string,
+  updates: Partial<Pick<EmployeeDoc, 'status' | 'canSell' | 'canRedeem' | 'canScanStock'>>,
+) {
+  try {
+    await updateDoc(doc(db, 'stores', storeId, 'employees', employeeUid), {
+      ...updates,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `stores/${storeId}/employees/${employeeUid}`);
+  }
+}
+
+export async function updateCustomerCardStatus(
+  storeId: string,
+  customerUid: string,
+  status: 'ACTIVE' | 'SUSPENDED',
+) {
+  try {
+    await updateDoc(doc(db, 'stores', storeId, 'customers', customerUid), {
+      status,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `stores/${storeId}/customers/${customerUid}`);
+  }
+}
+
+export async function createProductWithPricing(params: {
+  storeId: string;
+  name: string;
+  scentNotes: string;
+  barcode: string;
+  stockMl: number;
+  minStockAlertMl: number;
+  costPricePerMlDzd: number;
+  sellingPricePerMlDzd: number;
+  supplierName?: string;
+  imageUrl?: string;
+}) {
+  const productId = sanitizeFirestoreId(`prod_${Date.now()}`);
+  const stockMl = Math.max(0, Math.floor(params.stockMl));
+  const batch = writeBatch(db);
+
+  batch.set(doc(db, 'stores', params.storeId, 'products', productId), {
+    id: productId,
+    storeId: params.storeId,
+    name: params.name.trim().slice(0, 120),
+    scentNotes: params.scentNotes.trim().slice(0, 200),
+    barcode: params.barcode.trim().slice(0, 64),
+    stockMl,
+    minStockAlertMl: Math.max(0, Math.floor(params.minStockAlertMl)),
+    ...(params.imageUrl?.trim() ? { imageUrl: params.imageUrl.trim().slice(0, 500) } : {}),
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  });
+
+  batch.set(doc(db, 'stores', params.storeId, 'product_pricing', productId), {
+    productId,
+    storeId: params.storeId,
+    costPricePerMlDzd: Math.max(0, Number(params.costPricePerMlDzd)),
+    sellingPricePerMlDzd: Math.max(0, Number(params.sellingPricePerMlDzd)),
+    updatedAt: serverTimestamp(),
+  });
+
+  if (stockMl > 0) {
+    const purchaseId = sanitizeFirestoreId(`pur_${Date.now()}`);
+    batch.set(doc(db, 'stores', params.storeId, 'purchases', purchaseId), {
+      id: purchaseId,
+      storeId: params.storeId,
+      productId,
+      productName: params.name.trim().slice(0, 150),
+      volumeMl: stockMl,
+      costPerMlDzd: Math.max(0, Number(params.costPricePerMlDzd)),
+      totalCostDzd: Math.max(0, stockMl * Number(params.costPricePerMlDzd)),
+      supplierName: (params.supplierName?.trim() || 'توريد جديد').slice(0, 120),
+      createdAt: serverTimestamp(),
+    });
+  }
+
+  try {
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `stores/${params.storeId}/products/${productId}`);
+  }
+}
+
+export async function updateProductStockAndLogRestock(params: {
+  storeId: string;
+  product: ProductDoc;
+  newStockMl: number;
+  costPricePerMlDzd: number;
+  supplierName?: string;
+}) {
+  const safeMl = Math.max(0, Math.floor(params.newStockMl));
+  const batch = writeBatch(db);
+  batch.update(doc(db, 'stores', params.storeId, 'products', params.product.id), {
+    stockMl: safeMl,
+    updatedAt: serverTimestamp(),
+  });
+  if (safeMl > params.product.stockMl) {
+    const delta = safeMl - params.product.stockMl;
+    const purchaseId = sanitizeFirestoreId(`pur_${Date.now()}`);
+    batch.set(doc(db, 'stores', params.storeId, 'purchases', purchaseId), {
+      id: purchaseId,
+      storeId: params.storeId,
+      productId: params.product.id,
+      productName: params.product.name.slice(0, 150),
+      volumeMl: delta,
+      costPerMlDzd: Math.max(0, params.costPricePerMlDzd),
+      totalCostDzd: Math.max(0, delta * params.costPricePerMlDzd),
+      supplierName: (params.supplierName?.trim() || 'تعزيز المخزون').slice(0, 120),
+      createdAt: serverTimestamp(),
+    });
+  }
+  try {
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `stores/${params.storeId}/products/${params.product.id}`);
+  }
+}
+
+export async function addStoreBottleSize(
+  storeId: string,
+  size: { volumeMl: number; labelAr: string; barcode: string },
+) {
+  const id = sanitizeFirestoreId(`sz_${Math.round(size.volumeMl)}_${Date.now()}`);
+  try {
+    await setDoc(doc(db, 'stores', storeId, 'bottle_sizes', id), {
+      id,
+      storeId,
+      volumeMl: Math.max(5, Math.min(200, Math.round(size.volumeMl))),
+      labelAr: size.labelAr.trim().slice(0, 80),
+      barcode: size.barcode.trim().slice(0, 64),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, `stores/${storeId}/bottle_sizes/${id}`);
+  }
+}
+
+export async function seedDefaultBottleSizes(storeId: string) {
+  const defaults = [5, 10, 15, 20, 30, 50, 100, 150, 200];
+  const batch = writeBatch(db);
+  for (const ml of defaults) {
+    const id = `sz_${ml}`;
+    batch.set(doc(db, 'stores', storeId, 'bottle_sizes', id), {
+      id,
+      storeId,
+      volumeMl: ml,
+      labelAr: `قارورة ${ml} ملل`,
+      barcode: `SZ-${String(ml).padStart(3, '0')}ML`,
+    });
+  }
+  try {
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `stores/${storeId}/bottle_sizes`);
+  }
+}
+
+export async function createStoreOffer(params: {
+  storeId: string;
+  title: string;
+  description: string;
+  scentNotes?: string;
+  priceDzd: number;
+  imageUrl?: string;
+}) {
+  const id = sanitizeFirestoreId(`offer_${Date.now()}`);
+  try {
+    await setDoc(doc(db, 'stores', params.storeId, 'offers', id), {
+      id,
+      storeId: params.storeId,
+      title: params.title.trim().slice(0, 120),
+      description: params.description.trim().slice(0, 400),
+      ...(params.scentNotes?.trim() ? { scentNotes: params.scentNotes.trim().slice(0, 200) } : {}),
+      priceDzd: Math.max(0, Number(params.priceDzd)),
+      ...(params.imageUrl?.trim() ? { imageUrl: params.imageUrl.trim().slice(0, 500) } : {}),
+      isActive: true,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, `stores/${params.storeId}/offers/${id}`);
+  }
+}
+
+export async function toggleStoreOffer(storeId: string, offerId: string, isActive: boolean) {
+  try {
+    await updateDoc(doc(db, 'stores', storeId, 'offers', offerId), {
+      isActive,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `stores/${storeId}/offers/${offerId}`);
+  }
+}
+
+export async function deleteStoreOffer(storeId: string, offerId: string) {
+  try {
+    await deleteDoc(doc(db, 'stores', storeId, 'offers', offerId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `stores/${storeId}/offers/${offerId}`);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// SUPER ADMIN OPERATIONS
+// ---------------------------------------------------------------------------
+export async function listAllStoresAdmin(): Promise<StoreDoc[]> {
+  try {
+    const snap = await getDocs(query(collection(db, 'stores'), limit(200)));
+    return snap.docs
+      .map((d) => d.data() as StoreDoc)
+      .sort((a, b) => (b.createdAt?.toMillis() ?? 0) - (a.createdAt?.toMillis() ?? 0));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, 'stores');
+  }
+}
+
+export async function listAllUsersAdmin(): Promise<UserProfile[]> {
+  try {
+    const snap = await getDocs(query(collection(db, 'users'), limit(200)));
+    return snap.docs
+      .map((d) => d.data() as UserProfile)
+      .sort((a, b) => (b.createdAt?.toMillis() ?? 0) - (a.createdAt?.toMillis() ?? 0));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, 'users');
+  }
+}
+
+export async function listAdminAuditLogs(): Promise<AdminAuditLogDoc[]> {
+  try {
+    const snap = await getDocs(query(collection(db, 'admin_audit_logs'), limit(100)));
+    return snap.docs
+      .map((d) => d.data() as AdminAuditLogDoc)
+      .sort((a, b) => (b.createdAt?.toMillis() ?? 0) - (a.createdAt?.toMillis() ?? 0));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, 'admin_audit_logs');
+  }
+}
+
+export async function adminDecideMerchantStore(params: {
+  admin: UserProfile;
+  store: StoreDoc;
+  status: 'ACTIVE' | 'REJECTED' | 'SUSPENDED';
+  reason?: string;
+}) {
+  const logId = generateIdempotencyKey('log');
+  const batch = writeBatch(db);
+  batch.update(doc(db, 'stores', params.store.storeId), {
+    status: params.status,
+    ...(params.reason !== undefined ? { rejectionReason: params.reason.trim().slice(0, 300) } : {}),
+    updatedAt: serverTimestamp(),
+  });
+  batch.update(doc(db, 'users', params.store.ownerUid), {
+    accountStatus: params.status,
+    ...(params.reason !== undefined ? { rejectionReason: params.reason.trim().slice(0, 300) } : {}),
+    updatedAt: serverTimestamp(),
+  });
+  batch.set(doc(db, 'admin_audit_logs', logId), {
+    logId,
+    actorUid: params.admin.uid,
+    actorEmail: params.admin.email,
+    action: `STORE_${params.status}`,
+    targetType: 'STORE',
+    targetId: params.store.storeId,
+    ...(params.reason?.trim() ? { reason: params.reason.trim().slice(0, 400) } : {}),
+    createdAt: serverTimestamp(),
+  });
+
+  try {
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `stores/${params.store.storeId}`);
+  }
+}
+
+export async function adminSetUserStatus(params: {
+  admin: UserProfile;
+  targetUser: UserProfile;
+  status: 'ACTIVE' | 'SUSPENDED';
+  reason?: string;
+}) {
+  const logId = generateIdempotencyKey('log');
+  const batch = writeBatch(db);
+  batch.update(doc(db, 'users', params.targetUser.uid), {
+    accountStatus: params.status,
+    ...(params.reason !== undefined ? { rejectionReason: params.reason.trim().slice(0, 300) } : {}),
+    updatedAt: serverTimestamp(),
+  });
+  batch.set(doc(db, 'admin_audit_logs', logId), {
+    logId,
+    actorUid: params.admin.uid,
+    actorEmail: params.admin.email,
+    action: `USER_${params.status}`,
+    targetType: 'USER',
+    targetId: params.targetUser.uid,
+    ...(params.reason?.trim() ? { reason: params.reason.trim().slice(0, 400) } : {}),
+    createdAt: serverTimestamp(),
+  });
+
+  try {
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `users/${params.targetUser.uid}`);
+  }
+}
+
+export async function getPlatformSettings(): Promise<PlatformSettingsDoc | null> {
+  try {
+    const snap = await getDoc(doc(db, 'platform_settings', 'config'));
+    return snap.exists() ? (snap.data() as PlatformSettingsDoc) : null;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.GET, 'platform_settings/config');
+  }
+}
+
+export async function savePlatformSettings(
+  admin: UserProfile,
+  settings: Omit<PlatformSettingsDoc, 'updatedAt'>,
+) {
+  const logId = generateIdempotencyKey('log');
+  const batch = writeBatch(db);
+  batch.set(doc(db, 'platform_settings', 'config'), {
+    platformName: settings.platformName.trim().slice(0, 80),
+    defaultLoyaltyTarget: Math.max(1, Math.min(20, Math.round(settings.defaultLoyaltyTarget))),
+    ...(settings.supportEmail?.trim() ? { supportEmail: settings.supportEmail.trim().slice(0, 120) } : {}),
+    allowNewMerchantApplications: settings.allowNewMerchantApplications,
+    updatedAt: serverTimestamp(),
+  });
+  batch.set(doc(db, 'admin_audit_logs', logId), {
+    logId,
+    actorUid: admin.uid,
+    actorEmail: admin.email,
+    action: 'PLATFORM_SETTINGS_UPDATED',
+    targetType: 'PLATFORM',
+    targetId: 'config',
+    createdAt: serverTimestamp(),
+  });
+  try {
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, 'platform_settings/config');
+  }
+}
