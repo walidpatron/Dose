@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import {
   Award,
+  Calendar,
   CheckCircle2,
   CreditCard,
   Gift,
@@ -433,37 +434,54 @@ export function CustomerApp({
                   </div>
                 ) : (
                   <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-                    {offers.map((offer) => (
-                      <article
-                        key={offer.id}
-                        className="rounded-3xl bg-white dark:bg-[#191C28] border border-slate-200 dark:border-white/10 overflow-hidden flex flex-col"
-                      >
-                        {offer.imageUrl && (
-                          <img
-                            src={offer.imageUrl}
-                            alt={offer.title}
-                            referrerPolicy="no-referrer"
-                            className="aspect-[4/3] w-full object-cover bg-slate-200 dark:bg-[#202434]"
-                          />
-                        )}
-                        <div className="p-4 flex-1 flex flex-col justify-between gap-3">
-                          <div className="space-y-1">
-                            {offer.scentNotes && (
-                              <p className="text-[11px] font-semibold text-[#D4AF37]">
-                                {offer.scentNotes}
+                    {offers.map((offer) => {
+                      const publishDate = offer.createdAt?.toDate
+                        ? offer.createdAt.toDate().toLocaleDateString('ar-DZ', {
+                            day: '2-digit',
+                            month: '2-digit',
+                            year: 'numeric',
+                          })
+                        : '';
+                      return (
+                        <article
+                          key={offer.id}
+                          className="rounded-3xl bg-white dark:bg-[#191C28] border border-slate-200 dark:border-white/10 overflow-hidden flex flex-col"
+                        >
+                          {offer.imageUrl && (
+                            <img
+                              src={offer.imageUrl}
+                              alt={offer.title}
+                              referrerPolicy="no-referrer"
+                              className="aspect-[4/3] w-full object-cover bg-slate-200 dark:bg-[#202434]"
+                            />
+                          )}
+                          <div className="p-4 flex-1 flex flex-col justify-between gap-3">
+                            <div className="space-y-1">
+                              {offer.scentNotes && (
+                                <p className="text-[11px] font-semibold text-[#D4AF37]">
+                                  {offer.scentNotes}
+                                </p>
+                              )}
+                              <h3 className="text-sm font-bold">{offer.title}</h3>
+                              <p className="text-xs text-slate-500 dark:text-[#A0A5B8] leading-relaxed">
+                                {offer.description}
                               </p>
-                            )}
-                            <h3 className="text-sm font-bold">{offer.title}</h3>
-                            <p className="text-xs text-slate-500 dark:text-[#A0A5B8] leading-relaxed">
-                              {offer.description}
-                            </p>
+                            </div>
+                            <div className="flex items-center justify-between gap-2 pt-1 border-t border-slate-100 dark:border-white/5">
+                              <p className="text-sm font-bold text-[#D4AF37] tabular-nums">
+                                {offer.priceDzd.toLocaleString('en-US')} د.ج
+                              </p>
+                              {publishDate && (
+                                <p className="inline-flex items-center gap-1 text-[11px] text-slate-500 dark:text-[#A0A5B8] tabular-nums">
+                                  <Calendar className="w-3.5 h-3.5 text-[#D4AF37]/80 shrink-0" />
+                                  <span>{publishDate}</span>
+                                </p>
+                              )}
+                            </div>
                           </div>
-                          <p className="text-sm font-bold text-[#D4AF37] tabular-nums">
-                            {offer.priceDzd.toLocaleString('en-US')} د.ج
-                          </p>
-                        </div>
-                      </article>
-                    ))}
+                        </article>
+                      );
+                    })}
                   </div>
                 )}
               </div>

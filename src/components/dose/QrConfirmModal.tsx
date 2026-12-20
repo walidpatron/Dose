@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import {
   Award,
   CheckCircle2,
@@ -77,15 +77,44 @@ export function QrConfirmModal({
     matchedSize?.sellingPriceDzd !== undefined ? Number(matchedSize.sellingPriceDzd) : undefined;
   const target = payload.store.loyaltyRequiredPurchases || 5;
 
+  const queryText = barcodeInput.trim();
+  const normalizedQuery = queryText.toLowerCase();
+
+  const matchingProducts = useMemo(() => {
+    if (!normalizedQuery) return [];
+    return products.filter(
+      (p) =>
+        p.name.toLowerCase().includes(normalizedQuery) ||
+        (p.scentNotes ?? '').toLowerCase().includes(normalizedQuery) ||
+        p.barcode.toLowerCase().includes(normalizedQuery),
+    );
+  }, [products, normalizedQuery]);
+
+  const matchingSizes = useMemo(() => {
+    if (!normalizedQuery) return [];
+    return bottleSizes.filter(
+      (s) =>
+        s.barcode.toLowerCase().includes(normalizedQuery) ||
+        `${s.volumeMl}`.includes(normalizedQuery) ||
+        s.labelAr.toLowerCase().includes(normalizedQuery),
+    );
+  }, [bottleSizes, normalizedQuery]);
+
+  const selectProduct = (prod: ProductDoc) => {
+    setSelectedProductId(prod.id);
+    setBarcodeInput('');
+    setBarcodeMsg(`تم تحديد العطر: ${prod.name} (متاح: ${prod.stockMl} ملل)`);
+  };
+
   const applyBarcode = (raw: string) => {
     const code = raw.trim();
     if (!code) return;
+    const lower = code.toLowerCase();
     const upper = code.toUpperCase();
+
     const matchedProd = products.find((p) => p.barcode.trim().toUpperCase() === upper);
     if (matchedProd) {
-      setSelectedProductId(matchedProd.id);
-      setBarcodeInput('');
-      setBarcodeMsg(`تم تحديد العطر: ${matchedProd.name}`);
+      selectProduct(matchedProd);
       return;
     }
     const matchedSz = bottleSizes.find((s) => s.barcode.trim().toUpperCase() === upper);
@@ -95,7 +124,26 @@ export function QrConfirmModal({
       setBarcodeMsg(`تم تحديد الحجم: ${matchedSz.volumeMl} ملل`);
       return;
     }
-    setBarcodeMsg(`لم يتم العثور على باركود مطابق: ${code}`);
+    const exactNameProd = products.find((p) => p.name.trim().toLowerCase() === lower);
+    if (exactNameProd) {
+      selectProduct(exactNameProd);
+      return;
+    }
+    const partialProds = products.filter(
+      (p) =>
+        p.name.toLowerCase().includes(lower) ||
+        (p.scentNotes ?? '').toLowerCase().includes(lower) ||
+        p.barcode.toLowerCase().includes(lower),
+    );
+    if (partialProds.length === 1) {
+      selectProduct(partialProds[0]);
+      return;
+    }
+    if (partialProds.length > 1) {
+      setBarcodeMsg(`تم العثور على ${partialProds.length} عطور مطابقة — اختر العطر من القائمة أدناه.`);
+      return;
+    }
+    setBarcodeMsg(`لم يتم العثور على عطر أو باركود مطابق: ${code}`);
   };
 
   const translateErr = (err: unknown): string => {
@@ -249,7 +297,7 @@ export function QrConfirmModal({
               <div className="space-y-1.5">
                 <div className="flex items-center justify-between gap-2">
                   <label className="text-xs font-semibold text-slate-600 dark:text-[#A0A5B8]">
-                    مسح أو إدخال باركود العطر المباع
+                    بحث باسم العطر أو مسح/إدخال الباركود
                   </label>
                   <button
                     type="button"
@@ -261,29 +309,101 @@ export function QrConfirmModal({
                   </button>
                 </div>
                 <div className="flex items-center gap-2">
-                  <input
-                    type="text"
-                    dir="ltr"
-                    value={barcodeInput}
-                    onChange={(e) => setBarcodeInput(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter') {
-                        e.preventDefault();
-                        applyBarcode(barcodeInput);
-                      }
-                    }}
-                    placeholder="أدخل باركود العطر أو الحجم..."
-                    className="flex-1 min-h-[40px] rounded-xl bg-slate-50 dark:bg-[#12141D] border border-slate-200 dark:border-white/15 px-3 text-xs font-mono focus:outline-none focus:border-[#D4AF37]"
-                  />
+                  <div className="relative flex-1">
+                    <input
+                      type="text"
+                      dir="auto"
+                      value={barcodeInput}
+                      onChange={(e) => {
+                        setBarcodeInput(e.target.value);
+                        if (barcodeMsg) setBarcodeMsg(null);
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          applyBarcode(barcodeInput);
+                        }
+                      }}
+                      placeholder="ابحث باسم العطر أو الباركود..."
+                      className="w-full min-h-[40px] rounded-xl bg-slate-50 dark:bg-[#12141D] border border-slate-200 dark:border-white/15 px-3 pl-8 text-xs focus:outline-none focus:border-[#D4AF37]"
+                    />
+                    {barcodeInput && (
+                      <button
+                        type="button"
+                        onClick={() => setBarcodeInput('')}
+                        aria-label="مسح البحث"
+                        className="absolute left-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 dark:hover:text-white cursor-pointer"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                  </div>
                   <button
                     type="button"
                     onClick={() => applyBarcode(barcodeInput)}
-                    className="min-h-[40px] px-3 rounded-xl bg-slate-900 dark:bg-[#202434] border border-white/10 text-white dark:text-[#D4AF37] text-xs font-bold inline-flex items-center gap-1 cursor-pointer"
+                    className="min-h-[40px] px-3 rounded-xl bg-slate-900 dark:bg-[#202434] border border-white/10 text-white dark:text-[#D4AF37] text-xs font-bold inline-flex items-center gap-1 cursor-pointer shrink-0"
                   >
                     <Search className="w-3.5 h-3.5" />
-                    <span>تطبيق</span>
+                    <span>بحث</span>
                   </button>
                 </div>
+                {normalizedQuery && (
+                  <div className="rounded-xl border border-[#D4AF37]/30 bg-slate-50 dark:bg-[#12141D] divide-y divide-slate-200/70 dark:divide-white/5 max-h-48 overflow-y-auto">
+                    {matchingProducts.length === 0 && matchingSizes.length === 0 ? (
+                      <p className="px-3 py-2.5 text-xs text-slate-500 dark:text-[#A0A5B8] text-center">
+                        لا توجد نتائج مطابقة لـ "{queryText}"
+                      </p>
+                    ) : (
+                      <>
+                        {matchingProducts.map((p) => (
+                          <button
+                            key={p.id}
+                            type="button"
+                            onClick={() => selectProduct(p)}
+                            className={`w-full px-3 py-2 text-start flex items-center justify-between gap-2 transition-colors cursor-pointer ${
+                              p.id === selectedProductId
+                                ? 'bg-[#D4AF37]/15'
+                                : 'hover:bg-slate-200/60 dark:hover:bg-white/5'
+                            }`}
+                          >
+                            <div className="min-w-0">
+                              <p className="text-xs font-bold truncate">{p.name}</p>
+                              <p className="text-[10px] text-slate-500 dark:text-[#A0A5B8] font-mono truncate">
+                                {p.barcode}
+                                {p.scentNotes ? ` · ${p.scentNotes}` : ''}
+                              </p>
+                            </div>
+                            <span className="shrink-0 text-[11px] font-bold text-[#D4AF37] tabular-nums">
+                              {p.stockMl} ملل
+                            </span>
+                          </button>
+                        ))}
+                        {matchingSizes.map((sz) => (
+                          <button
+                            key={sz.id}
+                            type="button"
+                            onClick={() => {
+                              setSelectedVolumeMl(sz.volumeMl);
+                              setBarcodeInput('');
+                              setBarcodeMsg(`تم تحديد الحجم: ${sz.volumeMl} ملل`);
+                            }}
+                            className="w-full px-3 py-2 text-start flex items-center justify-between gap-2 hover:bg-slate-200/60 dark:hover:bg-white/5 transition-colors cursor-pointer"
+                          >
+                            <div className="min-w-0">
+                              <p className="text-xs font-bold truncate">{sz.labelAr}</p>
+                              <p className="text-[10px] text-slate-500 dark:text-[#A0A5B8] font-mono">
+                                {sz.barcode}
+                              </p>
+                            </div>
+                            <span className="shrink-0 text-[10px] font-bold text-emerald-600 dark:text-emerald-400">
+                              حجم قارورة
+                            </span>
+                          </button>
+                        ))}
+                      </>
+                    )}
+                  </div>
+                )}
                 {barcodeMsg && (
                   <p className="text-[11px] font-semibold text-[#D4AF37]">{barcodeMsg}</p>
                 )}

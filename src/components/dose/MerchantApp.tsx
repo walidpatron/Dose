@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   BarChart3,
+  Calendar,
   Check,
   Copy,
   Droplets,
@@ -1581,44 +1582,63 @@ export function MerchantApp({
                 </form>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-                  {offers.map((o) => (
-                    <div
-                      key={o.id}
-                      className="rounded-2xl bg-white dark:bg-[#191C28] border border-slate-200 dark:border-white/10 overflow-hidden"
-                    >
-                      {o.imageUrl && (
-                        <img
-                          src={o.imageUrl}
-                          alt={o.title}
-                          referrerPolicy="no-referrer"
-                          className="aspect-[4/3] w-full object-cover"
-                        />
-                      )}
-                      <div className="p-4 space-y-2">
-                        <p className="font-bold text-sm">{o.title}</p>
-                        <p className="text-xs text-[#D4AF37] font-bold">{o.priceDzd} د.ج</p>
-                        <div className="flex items-center gap-2 pt-2">
-                          <button
-                            type="button"
-                            onClick={() =>
-                              void toggleStoreOffer(storeId!, o.id, !o.isActive).then(loadAll)
-                            }
-                            className="flex-1 min-h-[36px] rounded-lg border border-slate-200 dark:border-white/15 text-xs font-bold cursor-pointer"
-                          >
-                            {o.isActive ? 'إيقاف العرض' : 'تفعيل العرض'}
-                          </button>
-                          <button
-                            type="button"
-                            aria-label="حذف"
-                            onClick={() => void deleteStoreOffer(storeId!, o.id).then(loadAll)}
-                            className="min-h-[36px] min-w-[36px] rounded-lg bg-rose-500/10 text-rose-500 flex items-center justify-center cursor-pointer"
-                          >
-                            <Trash2 className="w-4 h-4" />
-                          </button>
+                  {offers.map((o) => {
+                    const publishDate = o.createdAt?.toDate
+                      ? o.createdAt.toDate().toLocaleDateString('ar-DZ', {
+                          day: '2-digit',
+                          month: '2-digit',
+                          year: 'numeric',
+                        })
+                      : '';
+                    return (
+                      <div
+                        key={o.id}
+                        className="rounded-2xl bg-white dark:bg-[#191C28] border border-slate-200 dark:border-white/10 overflow-hidden"
+                      >
+                        {o.imageUrl && (
+                          <img
+                            src={o.imageUrl}
+                            alt={o.title}
+                            referrerPolicy="no-referrer"
+                            className="aspect-[4/3] w-full object-cover"
+                          />
+                        )}
+                        <div className="p-4 space-y-2">
+                          <p className="font-bold text-sm">{o.title}</p>
+                          <div className="flex items-center justify-between gap-2">
+                            <p className="text-xs text-[#D4AF37] font-bold tabular-nums">
+                              {o.priceDzd.toLocaleString('en-US')} د.ج
+                            </p>
+                            {publishDate && (
+                              <p className="inline-flex items-center gap-1 text-[11px] text-slate-500 dark:text-[#A0A5B8] tabular-nums">
+                                <Calendar className="w-3.5 h-3.5 text-[#D4AF37]/80 shrink-0" />
+                                <span>{publishDate}</span>
+                              </p>
+                            )}
+                          </div>
+                          <div className="flex items-center gap-2 pt-2">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                void toggleStoreOffer(storeId!, o.id, !o.isActive).then(loadAll)
+                              }
+                              className="flex-1 min-h-[36px] rounded-lg border border-slate-200 dark:border-white/15 text-xs font-bold cursor-pointer"
+                            >
+                              {o.isActive ? 'إيقاف العرض' : 'تفعيل العرض'}
+                            </button>
+                            <button
+                              type="button"
+                              aria-label="حذف"
+                              onClick={() => void deleteStoreOffer(storeId!, o.id).then(loadAll)}
+                              className="min-h-[36px] min-w-[36px] rounded-lg bg-rose-500/10 text-rose-500 flex items-center justify-center cursor-pointer"
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </button>
+                          </div>
                         </div>
                       </div>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               </div>
             )}

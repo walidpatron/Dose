@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import {
   CheckCircle2,
   Droplets,
@@ -52,46 +52,100 @@ export function PosSalePanel({
     setCustomVolumeInput(String(safe));
   };
 
-  const applyBarcode = (rawCode: string) => {
+  const queryText = barcodeInput.trim();
+  const normalizedQuery = queryText.toLowerCase();
+
+  const matchingProducts = useMemo(() => {
+    if (!normalizedQuery) return [];
+    return products.filter(
+      (p) =>
+        p.name.toLowerCase().includes(normalizedQuery) ||
+        (p.scentNotes ?? '').toLowerCase().includes(normalizedQuery) ||
+        p.barcode.toLowerCase().includes(normalizedQuery),
+    );
+  }, [products, normalizedQuery]);
+
+  const matchingSizes = useMemo(() => {
+    if (!normalizedQuery) return [];
+    return bottleSizes.filter(
+      (s) =>
+        s.barcode.toLowerCase().includes(normalizedQuery) ||
+        `${s.volumeMl}`.includes(normalizedQuery) ||
+        s.labelAr.toLowerCase().includes(normalizedQuery),
+    );
+  }, [bottleSizes, normalizedQuery]);
+
+  const selectProduct = (prod: ProductDoc) => {
+    setSelectedProductId(prod.id);
+    setBarcodeInput('');
+    setBarcodeFeedback({
+      type: 'ok',
+      text: `تم اختيار العطر: ${prod.name} (متاح: ${prod.stockMl} ملل)`,
+    });
+  };
+
+  const applySearchOrBarcode = (rawCode: string) => {
     const code = rawCode.trim();
     if (!code) return;
+    const lower = code.toLowerCase();
     const upper = code.toUpperCase();
 
-    const matchedProduct = products.find(
+    const exactProductBarcode = products.find(
       (p) => p.barcode.trim().toUpperCase() === upper,
     );
-    if (matchedProduct) {
-      setSelectedProductId(matchedProduct.id);
+    if (exactProductBarcode) {
+      selectProduct(exactProductBarcode);
+      return;
+    }
+
+    const exactSizeBarcode = bottleSizes.find(
+      (s) => s.barcode.trim().toUpperCase() === upper,
+    );
+    if (exactSizeBarcode) {
+      setVolumeClamped(exactSizeBarcode.volumeMl);
       setBarcodeInput('');
       setBarcodeFeedback({
         type: 'ok',
-        text: `تم اختيار العطر: ${matchedProduct.name} (متاح: ${matchedProduct.stockMl} ملل)`,
+        text: `تم اختيار حجم القارورة: ${exactSizeBarcode.volumeMl} ملل`,
       });
       return;
     }
 
-    const matchedSize = bottleSizes.find(
-      (s) => s.barcode.trim().toUpperCase() === upper,
+    const exactProductName = products.find(
+      (p) => p.name.trim().toLowerCase() === lower,
     );
-    if (matchedSize) {
-      setVolumeClamped(matchedSize.volumeMl);
-      setBarcodeInput('');
+    if (exactProductName) {
+      selectProduct(exactProductName);
+      return;
+    }
+
+    const partialProducts = products.filter(
+      (p) =>
+        p.name.toLowerCase().includes(lower) ||
+        (p.scentNotes ?? '').toLowerCase().includes(lower) ||
+        p.barcode.toLowerCase().includes(lower),
+    );
+    if (partialProducts.length === 1) {
+      selectProduct(partialProducts[0]);
+      return;
+    }
+    if (partialProducts.length > 1) {
       setBarcodeFeedback({
         type: 'ok',
-        text: `تم اختيار حجم القارورة: ${matchedSize.volumeMl} ملل`,
+        text: `تم العثور على ${partialProducts.length} عطور مطابقة — اختر العطر من القائمة أدناه.`,
       });
       return;
     }
 
     setBarcodeFeedback({
       type: 'err',
-      text: `لم يتم العثور على عطر أو حجم قارورة بالباركود: ${code}`,
+      text: `لم يتم العثور على عطر أو باركود مطابق: ${code}`,
     });
   };
 
   const handleBarcodeFormSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    applyBarcode(barcodeInput);
+    applySearchOrBarcode(barcodeInput);
   };
 
   if (activeScanner === 'BARCODE') {
@@ -104,7 +158,7 @@ export function PosSalePanel({
         autoStart={false}
         onScan={(code) => {
           setActiveScanner(null);
-          applyBarcode(code);
+          applySearchOrBarcode(code);
         }}
         onClose={() => setActiveScanner(null)}
       />
@@ -153,10 +207,10 @@ export function PosSalePanel({
             <ScanBarcode className="w-5 h-5 text-[#D4AF37]" />
             <div>
               <h2 className="text-sm font-bold text-slate-900 dark:text-[#F8F9FA]">
-                1. اختيار العطر المباع بالباركود
+                1. اختيار العطر المباع بالاسم أو الباركود
               </h2>
               <p className="text-[11px] text-slate-500 dark:text-[#A0A5B8]">
-                {storeTitle} — امسح باركود العطر أو أدخله يدوياً
+                {storeTitle} — ابحث باسم العطر أو امسح/أدخل الباركود
               </p>
             </div>
           </div>
@@ -173,23 +227,108 @@ export function PosSalePanel({
           </button>
         </div>
 
-        <form onSubmit={handleBarcodeFormSubmit} className="flex items-center gap-2">
-          <input
-            type="text"
-            dir="ltr"
-            value={barcodeInput}
-            onChange={(e) => setBarcodeInput(e.target.value)}
-            placeholder="باركود العطر أو الحجم (مثال: SZ-050ML)"
-            className="flex-1 min-h-[44px] rounded-xl bg-slate-50 dark:bg-[#12141D] border border-slate-200 dark:border-white/15 px-3.5 text-xs font-mono text-slate-900 dark:text-[#F8F9FA] focus:outline-none focus:border-[#D4AF37]"
-          />
-          <button
-            type="submit"
-            className="min-h-[44px] px-4 rounded-xl bg-slate-900 dark:bg-[#202434] border border-white/10 text-white dark:text-[#D4AF37] text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer shrink-0"
-          >
-            <Search className="w-3.5 h-3.5" />
-            <span>بحث</span>
-          </button>
-        </form>
+        <div className="space-y-2">
+          <form onSubmit={handleBarcodeFormSubmit} className="flex items-center gap-2">
+            <div className="relative flex-1">
+              <input
+                type="text"
+                dir="auto"
+                value={barcodeInput}
+                onChange={(e) => {
+                  setBarcodeInput(e.target.value);
+                  if (barcodeFeedback) setBarcodeFeedback(null);
+                }}
+                placeholder="ابحث باسم العطر أو الباركود..."
+                className="w-full min-h-[44px] rounded-xl bg-slate-50 dark:bg-[#12141D] border border-slate-200 dark:border-white/15 px-3.5 pl-9 text-xs text-slate-900 dark:text-[#F8F9FA] focus:outline-none focus:border-[#D4AF37]"
+              />
+              {barcodeInput && (
+                <button
+                  type="button"
+                  onClick={() => setBarcodeInput('')}
+                  aria-label="مسح البحث"
+                  className="absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 dark:hover:text-white cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              )}
+            </div>
+            <button
+              type="submit"
+              className="min-h-[44px] px-4 rounded-xl bg-slate-900 dark:bg-[#202434] border border-white/10 text-white dark:text-[#D4AF37] text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer shrink-0"
+            >
+              <Search className="w-3.5 h-3.5" />
+              <span>بحث</span>
+            </button>
+          </form>
+
+          {normalizedQuery && (
+            <div className="rounded-2xl border border-[#D4AF37]/30 bg-slate-50 dark:bg-[#12141D] divide-y divide-slate-200/70 dark:divide-white/5 max-h-56 overflow-y-auto">
+              {matchingProducts.length === 0 && matchingSizes.length === 0 ? (
+                <p className="px-3.5 py-3 text-xs text-slate-500 dark:text-[#A0A5B8] text-center">
+                  لا توجد نتائج مطابقة لـ "{queryText}"
+                </p>
+              ) : (
+                <>
+                  {matchingProducts.map((p) => {
+                    const isSelected = p.id === selectedProductId;
+                    return (
+                      <button
+                        key={p.id}
+                        type="button"
+                        onClick={() => selectProduct(p)}
+                        className={`w-full px-3.5 py-2.5 text-start flex items-center justify-between gap-3 transition-colors cursor-pointer ${
+                          isSelected
+                            ? 'bg-[#D4AF37]/15'
+                            : 'hover:bg-slate-200/60 dark:hover:bg-white/5'
+                        }`}
+                      >
+                        <div className="min-w-0">
+                          <p className="text-xs font-bold text-slate-900 dark:text-[#F8F9FA] truncate">
+                            {p.name}
+                          </p>
+                          <p className="text-[11px] text-slate-500 dark:text-[#A0A5B8] font-mono truncate">
+                            {p.barcode}
+                            {p.scentNotes ? ` · ${p.scentNotes}` : ''}
+                          </p>
+                        </div>
+                        <span className="shrink-0 text-[11px] font-bold text-[#D4AF37] tabular-nums">
+                          {p.stockMl} ملل
+                        </span>
+                      </button>
+                    );
+                  })}
+                  {matchingSizes.map((sz) => (
+                    <button
+                      key={sz.id}
+                      type="button"
+                      onClick={() => {
+                        setVolumeClamped(sz.volumeMl);
+                        setBarcodeInput('');
+                        setBarcodeFeedback({
+                          type: 'ok',
+                          text: `تم اختيار حجم القارورة: ${sz.volumeMl} ملل`,
+                        });
+                      }}
+                      className="w-full px-3.5 py-2.5 text-start flex items-center justify-between gap-3 hover:bg-slate-200/60 dark:hover:bg-white/5 transition-colors cursor-pointer"
+                    >
+                      <div className="min-w-0">
+                        <p className="text-xs font-bold text-slate-900 dark:text-[#F8F9FA] truncate">
+                          {sz.labelAr}
+                        </p>
+                        <p className="text-[11px] text-slate-500 dark:text-[#A0A5B8] font-mono">
+                          {sz.barcode}
+                        </p>
+                      </div>
+                      <span className="shrink-0 text-[11px] font-bold text-emerald-600 dark:text-emerald-400">
+                        حجم قارورة
+                      </span>
+                    </button>
+                  ))}
+                </>
+              )}
+            </div>
+          )}
+        </div>
 
         {barcodeFeedback && (
           <div
