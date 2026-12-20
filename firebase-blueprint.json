@@ -175,14 +175,16 @@
     },
     "BottleSize": {
       "title": "BottleSize",
-      "description": "Bottle volume barcode (5ml to 200ml).",
+      "description": "Bottle volume barcode (5ml to 200ml) with selling price and perfume oil concentration percentage.",
       "type": "object",
       "properties": {
         "id": { "type": "string", "minLength": 1, "maxLength": 128 },
         "storeId": { "type": "string", "minLength": 1, "maxLength": 128 },
         "volumeMl": { "type": "integer" },
         "labelAr": { "type": "string", "minLength": 1, "maxLength": 80 },
-        "barcode": { "type": "string", "minLength": 1, "maxLength": 64 }
+        "barcode": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "sellingPriceDzd": { "type": "number" },
+        "concentrationPercent": { "type": "number" }
       },
       "required": ["id", "storeId", "volumeMl", "labelAr", "barcode"]
     },
@@ -222,6 +224,9 @@
         "productName": { "type": "string", "maxLength": 150 },
         "volumeMl": { "type": "integer" },
         "bottleSizeBarcode": { "type": "string", "maxLength": 64 },
+        "salePriceDzd": { "type": "number" },
+        "concentrationPercent": { "type": "number" },
+        "deductedOilMl": { "type": "integer" },
         "isFreeGift": { "type": "boolean" },
         "eligibleBefore": { "type": "integer" },
         "eligibleAfter": { "type": "integer" },

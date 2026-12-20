@@ -536,7 +536,9 @@ export async function commitLoyaltyPurchaseAtomic(params: {
   productName?: string;
   volumeMl?: number;
   bottleSizeBarcode?: string;
-}): Promise<{ tx: LoyaltyTxDoc; rewardUnlocked: boolean }> {
+  salePriceDzd?: number;
+  concentrationPercent?: number;
+}): Promise<{ tx: LoyaltyTxDoc; rewardUnlocked: boolean; deductedOilMl?: number }> {
   const txRef = doc(db, 'stores', params.storeId, 'transactions', params.idempotencyKey);
   const storeRef = doc(db, 'stores', params.storeId);
   const cardRef = doc(db, 'stores', params.storeId, 'customers', params.customerUid);
@@ -561,19 +563,32 @@ export async function commitLoyaltyPurchaseAtomic(params: {
       if (store.status !== 'ACTIVE') throw new Error('STORE_INACTIVE');
       if (card.status !== 'ACTIVE') throw new Error('CARD_SUSPENDED');
 
-      // Optional product stock deduction (5 - 200 ml)
+      // Calculate perfume oil deduction from bottle volume & concentration %
       const safeVol =
         params.volumeMl !== undefined
           ? Math.max(5, Math.min(200, Math.round(params.volumeMl)))
           : undefined;
-      if (params.productId && safeVol !== undefined) {
+      const safeConcentration =
+        params.concentrationPercent !== undefined
+          ? Math.max(1, Math.min(100, Number(params.concentrationPercent)))
+          : 100;
+      const deductedOilMl =
+        safeVol !== undefined
+          ? Math.max(1, Math.min(safeVol, Math.round((safeVol * safeConcentration) / 100)))
+          : undefined;
+      const safeSalePrice =
+        params.salePriceDzd !== undefined && !Number.isNaN(params.salePriceDzd)
+          ? Math.max(0, Number(params.salePriceDzd))
+          : undefined;
+
+      if (params.productId && deductedOilMl !== undefined) {
         const prodRef = doc(db, 'stores', params.storeId, 'products', params.productId);
         const prodSnap = await transaction.get(prodRef);
         if (!prodSnap.exists()) throw new Error('PRODUCT_NOT_FOUND');
         const prod = prodSnap.data() as ProductDoc;
-        if (prod.stockMl < safeVol) throw new Error('INSUFFICIENT_STOCK');
+        if (prod.stockMl < deductedOilMl) throw new Error('INSUFFICIENT_STOCK');
         transaction.update(prodRef, {
-          stockMl: prod.stockMl - safeVol,
+          stockMl: prod.stockMl - deductedOilMl,
           updatedAt: serverTimestamp(),
         });
       }
@@ -625,6 +640,8 @@ export async function commitLoyaltyPurchaseAtomic(params: {
         ...(params.productName ? { productName: params.productName.slice(0, 150) } : {}),
         ...(safeVol !== undefined ? { volumeMl: safeVol } : {}),
         ...(params.bottleSizeBarcode ? { bottleSizeBarcode: params.bottleSizeBarcode.slice(0, 64) } : {}),
+        ...(safeSalePrice !== undefined ? { salePriceDzd: safeSalePrice } : {}),
+        ...(deductedOilMl !== undefined ? { concentrationPercent: safeConcentration, deductedOilMl } : {}),
         isFreeGift: false,
         eligibleBefore,
         eligibleAfter,
@@ -634,7 +651,7 @@ export async function commitLoyaltyPurchaseAtomic(params: {
       };
       transaction.set(txRef, txData);
 
-      return { tx: txData as unknown as LoyaltyTxDoc, rewardUnlocked };
+      return { tx: txData as unknown as LoyaltyTxDoc, rewardUnlocked, deductedOilMl };
     });
   } catch (error) {
     if (error instanceof Error && ['DUPLICATE_TRANSACTION', 'INSUFFICIENT_STOCK', 'STORE_INACTIVE', 'CARD_SUSPENDED', 'PRODUCT_NOT_FOUND'].includes(error.message)) {
@@ -1110,11 +1127,36 @@ export async function updateProductStockAndLogRestock(params: {
   }
 }
 
+export async function deleteProductWithPricing(storeId: string, productId: string) {
+  const batch = writeBatch(db);
+  batch.delete(doc(db, 'stores', storeId, 'products', productId));
+  batch.delete(doc(db, 'stores', storeId, 'product_pricing', productId));
+  try {
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `stores/${storeId}/products/${productId}`);
+  }
+}
+
 export async function addStoreBottleSize(
   storeId: string,
-  size: { volumeMl: number; labelAr: string; barcode: string },
+  size: {
+    volumeMl: number;
+    labelAr: string;
+    barcode: string;
+    sellingPriceDzd?: number;
+    concentrationPercent?: number;
+  },
 ) {
   const id = sanitizeFirestoreId(`sz_${Math.round(size.volumeMl)}_${Date.now()}`);
+  const safePrice =
+    size.sellingPriceDzd !== undefined && !Number.isNaN(size.sellingPriceDzd)
+      ? Math.max(0, Number(size.sellingPriceDzd))
+      : undefined;
+  const safeConc =
+    size.concentrationPercent !== undefined && !Number.isNaN(size.concentrationPercent)
+      ? Math.max(1, Math.min(100, Number(size.concentrationPercent)))
+      : 100;
   try {
     await setDoc(doc(db, 'stores', storeId, 'bottle_sizes', id), {
       id,
@@ -1122,23 +1164,73 @@ export async function addStoreBottleSize(
       volumeMl: Math.max(5, Math.min(200, Math.round(size.volumeMl))),
       labelAr: size.labelAr.trim().slice(0, 80),
       barcode: size.barcode.trim().slice(0, 64),
+      ...(safePrice !== undefined ? { sellingPriceDzd: safePrice } : {}),
+      concentrationPercent: safeConc,
     });
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, `stores/${storeId}/bottle_sizes/${id}`);
   }
 }
 
+export async function updateStoreBottleSize(
+  storeId: string,
+  size: BottleSizeDoc,
+  updates: { sellingPriceDzd?: number; concentrationPercent?: number },
+) {
+  const safePrice =
+    updates.sellingPriceDzd !== undefined && !Number.isNaN(updates.sellingPriceDzd)
+      ? Math.max(0, Number(updates.sellingPriceDzd))
+      : size.sellingPriceDzd;
+  const safeConc =
+    updates.concentrationPercent !== undefined && !Number.isNaN(updates.concentrationPercent)
+      ? Math.max(1, Math.min(100, Number(updates.concentrationPercent)))
+      : size.concentrationPercent ?? 100;
+  try {
+    await setDoc(doc(db, 'stores', storeId, 'bottle_sizes', size.id), {
+      id: size.id,
+      storeId,
+      volumeMl: size.volumeMl,
+      labelAr: size.labelAr,
+      barcode: size.barcode,
+      ...(safePrice !== undefined ? { sellingPriceDzd: safePrice } : {}),
+      concentrationPercent: safeConc,
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `stores/${storeId}/bottle_sizes/${size.id}`);
+  }
+}
+
+export async function deleteStoreBottleSize(storeId: string, sizeId: string) {
+  try {
+    await deleteDoc(doc(db, 'stores', storeId, 'bottle_sizes', sizeId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `stores/${storeId}/bottle_sizes/${sizeId}`);
+  }
+}
+
 export async function seedDefaultBottleSizes(storeId: string) {
-  const defaults = [5, 10, 15, 20, 30, 50, 100, 150, 200];
+  const defaults = [
+    { ml: 5, price: 300, conc: 35 },
+    { ml: 10, price: 500, conc: 35 },
+    { ml: 15, price: 700, conc: 30 },
+    { ml: 20, price: 900, conc: 30 },
+    { ml: 30, price: 1200, conc: 30 },
+    { ml: 50, price: 1800, conc: 30 },
+    { ml: 100, price: 3200, conc: 25 },
+    { ml: 150, price: 4500, conc: 25 },
+    { ml: 200, price: 5800, conc: 25 },
+  ];
   const batch = writeBatch(db);
-  for (const ml of defaults) {
-    const id = `sz_${ml}`;
+  for (const item of defaults) {
+    const id = `sz_${item.ml}`;
     batch.set(doc(db, 'stores', storeId, 'bottle_sizes', id), {
       id,
       storeId,
-      volumeMl: ml,
-      labelAr: `قارورة ${ml} ملل`,
-      barcode: `SZ-${String(ml).padStart(3, '0')}ML`,
+      volumeMl: item.ml,
+      labelAr: `قارورة ${item.ml} ملل`,
+      barcode: `SZ-${String(item.ml).padStart(3, '0')}ML`,
+      sellingPriceDzd: item.price,
+      concentrationPercent: item.conc,
     });
   }
   try {

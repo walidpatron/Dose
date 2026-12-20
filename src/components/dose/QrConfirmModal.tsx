@@ -62,6 +62,19 @@ export function QrConfirmModal({
 
   const selectedProduct = products.find((p) => p.id === selectedProductId);
   const matchedSize = bottleSizes.find((s) => s.volumeMl === selectedVolumeMl);
+  const concentrationPercent = Math.max(
+    1,
+    Math.min(100, Number(matchedSize?.concentrationPercent ?? 100)),
+  );
+  const deductedOilMl = Math.max(
+    1,
+    Math.min(
+      selectedVolumeMl,
+      Math.round((selectedVolumeMl * concentrationPercent) / 100),
+    ),
+  );
+  const sizeSellingPriceDzd =
+    matchedSize?.sellingPriceDzd !== undefined ? Number(matchedSize.sellingPriceDzd) : undefined;
   const target = payload.store.loyaltyRequiredPurchases || 5;
 
   const applyBarcode = (raw: string) => {
@@ -109,9 +122,11 @@ export function QrConfirmModal({
         productName: selectedProduct?.name,
         volumeMl: selectedVolumeMl,
         bottleSizeBarcode: matchedSize?.barcode,
+        salePriceDzd: sizeSellingPriceDzd,
+        concentrationPercent,
       });
       const detail = selectedProduct
-        ? `${selectedProduct.name} (${selectedVolumeMl} ملل)`
+        ? `${selectedProduct.name} (${selectedVolumeMl} ملل · خصم ${result.deductedOilMl ?? deductedOilMl} ملل مركز)`
         : `${selectedVolumeMl} ملل`;
       if (result.rewardUnlocked) {
         onSuccess(
@@ -320,11 +335,20 @@ export function QrConfirmModal({
               </div>
             </div>
 
-            {selectedProduct && (
-              <div className="rounded-xl bg-emerald-500/10 border border-emerald-500/25 px-3 py-2 text-xs text-emerald-700 dark:text-emerald-300 font-semibold">
-                سيُسجّل للزبون: {selectedProduct.name} · حجم القارورة: {selectedVolumeMl} ملل
-              </div>
-            )}
+            <div className="rounded-xl bg-emerald-500/10 border border-emerald-500/25 px-3 py-2 text-xs text-emerald-700 dark:text-emerald-300 space-y-0.5 font-semibold">
+              <p>
+                {selectedProduct
+                  ? `سيُسجّل للزبون: ${selectedProduct.name} · حجم القارورة: ${selectedVolumeMl} ملل`
+                  : `حجم القارورة المختار: ${selectedVolumeMl} ملل`}
+              </p>
+              <p className="text-[11px] opacity-90">
+                نسبة مركز العطر: {concentrationPercent}% · يُخصم من المخزون:{' '}
+                <strong className="tabular-nums">{deductedOilMl} ملل</strong>
+                {staffProfile.role === 'MERCHANT' && sizeSellingPriceDzd !== undefined
+                  ? ` · سعر البيع: ${sizeSellingPriceDzd.toLocaleString('en-US')} د.ج`
+                  : ''}
+              </p>
+            </div>
 
             <p className="text-[11px] text-slate-500 dark:text-[#A0A5B8] text-center">
               لا تتم إضافة أي نقطة بمجرد المسح. الضغط على تأكيد ينفذ معاملة ذرّية باسم:{' '}

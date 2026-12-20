@@ -21,6 +21,8 @@ import {
   createEmployeeInvite,
   createProductWithPricing,
   createStoreOffer,
+  deleteProductWithPricing,
+  deleteStoreBottleSize,
   deleteStoreOffer,
   getStoreById,
   listStoreBottleSizes,
@@ -39,6 +41,7 @@ import {
   updateCustomerCardStatus,
   updateEmployeeRecord,
   updateProductStockAndLogRestock,
+  updateStoreBottleSize,
   updateStoreDetails,
   verifyScannedQrToken,
 } from '../../lib/doseService';
@@ -127,6 +130,15 @@ export function MerchantApp({
   // New Bottle Size form
   const [newSizeMl, setNewSizeMl] = useState('');
   const [newSizeBarcode, setNewSizeBarcode] = useState('');
+  const [newSizePrice, setNewSizePrice] = useState('');
+  const [newSizeConc, setNewSizeConc] = useState('30');
+  const [sizeDrafts, setSizeDrafts] = useState<
+    Record<string, { price: string; conc: string }>
+  >({});
+
+  // Restock & delete product state
+  const [restockAmounts, setRestockAmounts] = useState<Record<string, string>>({});
+  const [confirmDeleteProdId, setConfirmDeleteProdId] = useState<string | null>(null);
 
   // Invite Employee form
   const [invName, setInvName] = useState('');
@@ -180,6 +192,16 @@ export function MerchantApp({
       setProducts(prods);
       setPricing(prices);
       setBottleSizes(sizes);
+      setSizeDrafts(() => {
+        const next: Record<string, { price: string; conc: string }> = {};
+        for (const s of sizes) {
+          next[s.id] = {
+            price: s.sellingPriceDzd !== undefined ? String(s.sellingPriceDzd) : '',
+            conc: String(s.concentrationPercent ?? 100),
+          };
+        }
+        return next;
+      });
       setOffers(offs);
       setTransactions(txs);
       setPurchases(purs);
@@ -245,8 +267,22 @@ export function MerchantApp({
         salesCount += 1;
         const ml = tx.volumeMl ?? 0;
         soldMl += ml;
-        const pr = tx.productId ? pricingMap.get(tx.productId) : undefined;
-        if (pr) salesRevenueDzd += ml * pr.sellingPricePerMlDzd;
+        if (tx.salePriceDzd !== undefined && tx.salePriceDzd >= 0) {
+          salesRevenueDzd += tx.salePriceDzd;
+        } else {
+          const matchedSz = bottleSizes.find(
+            (s) =>
+              (tx.bottleSizeBarcode &&
+                s.barcode.toUpperCase() === tx.bottleSizeBarcode.toUpperCase()) ||
+              (ml > 0 && s.volumeMl === ml),
+          );
+          if (matchedSz?.sellingPriceDzd !== undefined && matchedSz.sellingPriceDzd >= 0) {
+            salesRevenueDzd += matchedSz.sellingPriceDzd;
+          } else {
+            const pr = tx.productId ? pricingMap.get(tx.productId) : undefined;
+            if (pr) salesRevenueDzd += ml * pr.sellingPricePerMlDzd;
+          }
+        }
       }
     }
 
@@ -261,7 +297,7 @@ export function MerchantApp({
       purchasedMl,
       netDzd: salesRevenueDzd - purchaseCostDzd,
     };
-  }, [transactions, purchases, pricingMap, reportPeriod]);
+  }, [transactions, purchases, pricingMap, bottleSizes, reportPeriod]);
 
   const handleCopyJoinLink = async () => {
     if (!store) return;
@@ -316,20 +352,39 @@ export function MerchantApp({
     }
   };
 
-  const handleRestock = async (p: ProductDoc) => {
+  const handleRestock = async (p: ProductDoc, amountOverride?: number) => {
     if (!storeId) return;
+    const rawAmount = amountOverride ?? Number(restockAmounts[p.id] ?? 100);
+    if (Number.isNaN(rawAmount) || rawAmount < 100) {
+      setFeedback('أقل كمية للتوريد هي 100 ملل.');
+      return;
+    }
+    const deltaMl = Math.floor(rawAmount);
     const cost = pricingMap.get(p.id)?.costPricePerMlDzd ?? 0;
     try {
       await updateProductStockAndLogRestock({
         storeId,
         product: p,
-        newStockMl: p.stockMl + 500,
+        newStockMl: p.stockMl + deltaMl,
         costPricePerMlDzd: cost,
       });
-      setFeedback(`تم تعزيز مخزون "${p.name}" بـ +500 ملل.`);
+      setRestockAmounts((prev) => ({ ...prev, [p.id]: '100' }));
+      setFeedback(`تم تعزيز مخزون "${p.name}" بـ +${deltaMl} ملل.`);
       await loadAll();
     } catch {
       setFeedback('تعذّر تحديث المخزون.');
+    }
+  };
+
+  const handleDeleteProduct = async (p: ProductDoc) => {
+    if (!storeId) return;
+    try {
+      await deleteProductWithPricing(storeId, p.id);
+      setConfirmDeleteProdId(null);
+      setFeedback(`تم حذف العطر "${p.name}" من المخزون.`);
+      await loadAll();
+    } catch {
+      setFeedback('تعذّر حذف العطر من المخزون.');
     }
   };
 
@@ -338,14 +393,43 @@ export function MerchantApp({
     if (!storeId) return;
     const ml = Math.max(5, Math.min(200, Number(newSizeMl) || 0));
     if (!ml || !newSizeBarcode.trim()) return;
-    await addStoreBottleSize(storeId, {
-      volumeMl: ml,
-      labelAr: `قارورة ${ml} ملل`,
-      barcode: newSizeBarcode.trim(),
-    });
-    setNewSizeMl('');
-    setNewSizeBarcode('');
-    await loadAll();
+    const priceNum = newSizePrice.trim() !== '' ? Math.max(0, Number(newSizePrice) || 0) : undefined;
+    const concNum = Math.max(1, Math.min(100, Number(newSizeConc) || 100));
+    try {
+      await addStoreBottleSize(storeId, {
+        volumeMl: ml,
+        labelAr: `قارورة ${ml} ملل`,
+        barcode: newSizeBarcode.trim(),
+        sellingPriceDzd: priceNum,
+        concentrationPercent: concNum,
+      });
+      setNewSizeMl('');
+      setNewSizeBarcode('');
+      setNewSizePrice('');
+      setNewSizeConc('30');
+      setFeedback(`تمت إضافة قارورة ${ml} ملل بتركيز ${concNum}%.`);
+      await loadAll();
+    } catch {
+      setFeedback('تعذّرت إضافة حجم القارورة.');
+    }
+  };
+
+  const handleSaveBottleSize = async (s: BottleSizeDoc) => {
+    if (!storeId) return;
+    const draft = sizeDrafts[s.id];
+    if (!draft) return;
+    const priceNum = draft.price.trim() !== '' ? Math.max(0, Number(draft.price) || 0) : undefined;
+    const concNum = Math.max(1, Math.min(100, Number(draft.conc) || 100));
+    try {
+      await updateStoreBottleSize(storeId, s, {
+        sellingPriceDzd: priceNum,
+        concentrationPercent: concNum,
+      });
+      setFeedback(`تم تحديث سعر وتركيز قارورة ${s.volumeMl} ملل.`);
+      await loadAll();
+    } catch {
+      setFeedback('تعذّر تحديث حجم القارورة.');
+    }
   };
 
   const handleInviteEmployee = async (e: React.FormEvent) => {
@@ -619,9 +703,13 @@ export function MerchantApp({
                             <p className="font-bold">
                               {tx.customerName} · {tx.isFreeGift ? 'مكافأة مجانية' : tx.type === 'REVERSAL' ? 'عكس عملية' : tx.productName || 'عملية شراء'}
                               {tx.volumeMl ? ` · ${tx.volumeMl} ملل` : ''}
+                              {tx.salePriceDzd !== undefined ? ` · ${tx.salePriceDzd.toLocaleString('en-US')} د.ج` : ''}
                             </p>
                             <p className="text-slate-500 dark:text-[#A0A5B8]">
                               بواسطة: {tx.staffName} ({tx.staffRole}) · الولاء: {tx.eligibleBefore} ← {tx.eligibleAfter}
+                              {tx.deductedOilMl !== undefined
+                                ? ` · مخصوم من المخزون: ${tx.deductedOilMl} ملل (${tx.concentrationPercent ?? 100}%)`
+                                : ''}
                             </p>
                             {tx.reversalReason && (
                               <p className="text-amber-500">سبب العكس: {tx.reversalReason}</p>
@@ -755,48 +843,135 @@ export function MerchantApp({
                   </button>
                 </form>
 
-                {/* Inventory List with Merchant-Only Pricing */}
+                {/* Inventory List with Merchant-Only Pricing, Restock >=100ml, and Delete */}
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                   {products.map((p) => {
                     const pr = pricingMap.get(p.id);
+                    const restockDraft = restockAmounts[p.id] ?? '100';
+                    const confirmingDelete = confirmDeleteProdId === p.id;
                     return (
                       <div
                         key={p.id}
-                        className="rounded-2xl bg-white dark:bg-[#191C28] border border-slate-200 dark:border-white/10 p-4 space-y-2"
+                        className="rounded-2xl bg-white dark:bg-[#191C28] border border-slate-200 dark:border-white/10 p-4 space-y-3"
                       >
                         <div className="flex items-start justify-between gap-2">
-                          <div>
-                            <p className="text-sm font-bold">{p.name}</p>
+                          <div className="min-w-0">
+                            <p className="text-sm font-bold truncate">{p.name}</p>
                             <p className="text-[11px] text-slate-500 dark:text-[#A0A5B8] font-mono">
                               {p.barcode}
                             </p>
                           </div>
-                          <p className="text-base font-bold text-[#D4AF37] tabular-nums">
-                            {p.stockMl} ملل
-                          </p>
+                          <div className="flex items-center gap-2 shrink-0">
+                            <p className="text-base font-bold text-[#D4AF37] tabular-nums">
+                              {p.stockMl} ملل
+                            </p>
+                            <button
+                              type="button"
+                              aria-label="حذف العطر"
+                              onClick={() =>
+                                setConfirmDeleteProdId(confirmingDelete ? null : p.id)
+                              }
+                              className="min-w-[34px] min-h-[34px] rounded-lg bg-rose-500/10 text-rose-500 flex items-center justify-center cursor-pointer hover:bg-rose-500/20"
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </button>
+                          </div>
                         </div>
+
                         {pr && (
                           <p className="text-xs text-slate-600 dark:text-[#A0A5B8]">
                             شراء: <strong>{pr.costPricePerMlDzd} د.ج/ملل</strong> · بيع:{' '}
                             <strong className="text-[#D4AF37]">{pr.sellingPricePerMlDzd} د.ج/ملل</strong>
                           </p>
                         )}
-                        <button
-                          type="button"
-                          onClick={() => void handleRestock(p)}
-                          className="min-h-[36px] px-3 rounded-lg bg-slate-100 dark:bg-[#12141D] border border-slate-200 dark:border-white/10 text-xs font-bold cursor-pointer"
-                        >
-                          +500 ملل (توريد)
-                        </button>
+
+                        {confirmingDelete && (
+                          <div className="rounded-xl bg-rose-500/10 border border-rose-500/30 p-2.5 flex items-center justify-between gap-2 text-xs">
+                            <span className="text-rose-600 dark:text-rose-300 font-semibold">
+                              حذف "{p.name}" نهائياً من المخزون؟
+                            </span>
+                            <div className="flex items-center gap-1.5 shrink-0">
+                              <button
+                                type="button"
+                                onClick={() => void handleDeleteProduct(p)}
+                                className="px-2.5 py-1 rounded-lg bg-rose-600 text-white font-bold cursor-pointer"
+                              >
+                                تأكيد الحذف
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setConfirmDeleteProdId(null)}
+                                className="px-2.5 py-1 rounded-lg border border-slate-300 dark:border-white/20 text-slate-600 dark:text-[#A0A5B8] font-bold cursor-pointer"
+                              >
+                                إلغاء
+                              </button>
+                            </div>
+                          </div>
+                        )}
+
+                        {/* Restock controls (minimum 100 ml) */}
+                        <div className="pt-2 border-t border-slate-100 dark:border-white/5 space-y-2">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            {[100, 250, 500, 1000].map((amt) => (
+                              <button
+                                key={amt}
+                                type="button"
+                                onClick={() =>
+                                  setRestockAmounts((prev) => ({
+                                    ...prev,
+                                    [p.id]: String(amt),
+                                  }))
+                                }
+                                className={`min-h-[30px] px-2.5 rounded-lg text-[11px] font-bold tabular-nums cursor-pointer ${
+                                  Number(restockDraft) === amt
+                                    ? 'bg-[#D4AF37] text-[#12141D]'
+                                    : 'bg-slate-100 dark:bg-[#12141D] text-slate-600 dark:text-[#A0A5B8] border border-slate-200 dark:border-white/10'
+                                }`}
+                              >
+                                +{amt} ملل
+                              </button>
+                            ))}
+                          </div>
+                          <div className="flex items-center gap-2">
+                            <input
+                              type="number"
+                              min={100}
+                              step={10}
+                              value={restockDraft}
+                              onChange={(e) =>
+                                setRestockAmounts((prev) => ({
+                                  ...prev,
+                                  [p.id]: e.target.value,
+                                }))
+                              }
+                              aria-label="كمية التوريد بالملل"
+                              className="w-28 min-h-[36px] rounded-xl bg-slate-50 dark:bg-[#12141D] border border-slate-200 dark:border-white/15 px-3 text-xs font-bold tabular-nums"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => void handleRestock(p)}
+                              className="flex-1 min-h-[36px] px-3 rounded-xl bg-slate-900 dark:bg-[#202434] border border-white/10 text-white dark:text-[#D4AF37] text-xs font-bold cursor-pointer"
+                            >
+                              توريد +{Math.max(100, Number(restockDraft) || 100)} ملل
+                            </button>
+                          </div>
+                        </div>
                       </div>
                     );
                   })}
                 </div>
 
-                {/* Bottle Size Barcodes (5-200 ml) */}
-                <div className="rounded-3xl bg-white dark:bg-[#191C28] border border-slate-200 dark:border-white/10 p-5 space-y-3">
+                {/* Bottle Size Barcodes (5-200 ml) + Selling Price + Concentration % */}
+                <div className="rounded-3xl bg-white dark:bg-[#191C28] border border-slate-200 dark:border-white/10 p-5 space-y-4">
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <h3 className="text-sm font-bold">باركود أحجام القارورات (5 – 200 ملل)</h3>
+                    <div>
+                      <h3 className="text-sm font-bold">
+                        أحجام القارورات (5 – 200 ملل): السعر ونسبة مركز العطر
+                      </h3>
+                      <p className="text-[11px] text-slate-500 dark:text-[#A0A5B8]">
+                        يُحتسب سعر البيع في المداخيل، وتُخصم نسبة المركز فقط من مخزون العطر بالملل.
+                      </p>
+                    </div>
                     {bottleSizes.length === 0 && storeId && (
                       <button
                         type="button"
@@ -807,39 +982,143 @@ export function MerchantApp({
                       </button>
                     )}
                   </div>
-                  <div className="flex flex-wrap gap-2">
-                    {bottleSizes.map((s) => (
-                      <div
-                        key={s.id}
-                        className="px-3 py-1.5 rounded-xl bg-slate-50 dark:bg-[#12141D] border border-slate-200 dark:border-white/10 text-xs font-mono"
-                      >
-                        {s.volumeMl}ملل · {s.barcode}
-                      </div>
-                    ))}
-                  </div>
-                  <form onSubmit={handleAddBottleSize} className="flex flex-wrap gap-2 pt-2">
+
+                  {bottleSizes.length > 0 && (
+                    <div className="space-y-2.5">
+                      {bottleSizes.map((s) => {
+                        const draft = sizeDrafts[s.id] ?? {
+                          price: s.sellingPriceDzd !== undefined ? String(s.sellingPriceDzd) : '',
+                          conc: String(s.concentrationPercent ?? 100),
+                        };
+                        const previewConc = Math.max(1, Math.min(100, Number(draft.conc) || 100));
+                        const previewDeduct = Math.max(
+                          1,
+                          Math.min(s.volumeMl, Math.round((s.volumeMl * previewConc) / 100)),
+                        );
+                        return (
+                          <div
+                            key={s.id}
+                            className="rounded-2xl bg-slate-50 dark:bg-[#12141D] border border-slate-200 dark:border-white/10 p-3 flex flex-wrap items-center gap-2.5 text-xs"
+                          >
+                            <div className="min-w-[120px] flex-1">
+                              <p className="font-bold text-slate-900 dark:text-[#F8F9FA]">
+                                {s.volumeMl} ملل{' '}
+                                <span className="font-mono text-[11px] text-[#D4AF37]">
+                                  ({s.barcode})
+                                </span>
+                              </p>
+                              <p className="text-[11px] text-slate-500 dark:text-[#A0A5B8]">
+                                الخصم من المخزون:{' '}
+                                <strong className="text-[#D4AF37] tabular-nums">
+                                  {previewDeduct} ملل
+                                </strong>{' '}
+                                ({previewConc}%)
+                              </p>
+                            </div>
+                            <div className="flex flex-wrap items-center gap-2">
+                              <label className="flex items-center gap-1 text-[11px] text-slate-500">
+                                <span>السعر:</span>
+                                <input
+                                  type="number"
+                                  min={0}
+                                  value={draft.price}
+                                  onChange={(e) =>
+                                    setSizeDrafts((prev) => ({
+                                      ...prev,
+                                      [s.id]: { ...draft, price: e.target.value },
+                                    }))
+                                  }
+                                  placeholder="د.ج"
+                                  className="w-20 min-h-[34px] rounded-lg bg-white dark:bg-[#191C28] border border-slate-200 dark:border-white/15 px-2 text-xs tabular-nums"
+                                />
+                              </label>
+                              <label className="flex items-center gap-1 text-[11px] text-slate-500">
+                                <span>المركز %:</span>
+                                <input
+                                  type="number"
+                                  min={1}
+                                  max={100}
+                                  value={draft.conc}
+                                  onChange={(e) =>
+                                    setSizeDrafts((prev) => ({
+                                      ...prev,
+                                      [s.id]: { ...draft, conc: e.target.value },
+                                    }))
+                                  }
+                                  className="w-16 min-h-[34px] rounded-lg bg-white dark:bg-[#191C28] border border-slate-200 dark:border-white/15 px-2 text-xs tabular-nums"
+                                />
+                              </label>
+                              <button
+                                type="button"
+                                onClick={() => void handleSaveBottleSize(s)}
+                                className="min-h-[34px] px-3 rounded-lg bg-[#D4AF37] text-[#12141D] font-bold cursor-pointer"
+                              >
+                                حفظ
+                              </button>
+                              <button
+                                type="button"
+                                aria-label="حذف الحجم"
+                                onClick={() =>
+                                  void deleteStoreBottleSize(storeId!, s.id).then(loadAll)
+                                }
+                                className="min-h-[34px] min-w-[34px] rounded-lg bg-rose-500/10 text-rose-500 flex items-center justify-center cursor-pointer"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+
+                  <form
+                    onSubmit={handleAddBottleSize}
+                    className="grid grid-cols-2 sm:grid-cols-5 gap-2 pt-3 border-t border-slate-200 dark:border-white/10"
+                  >
                     <input
                       type="number"
                       min={5}
                       max={200}
+                      required
                       value={newSizeMl}
                       onChange={(e) => setNewSizeMl(e.target.value)}
                       placeholder="الحجم (5-200 ملل)"
-                      className="min-h-[40px] w-36 rounded-xl bg-slate-50 dark:bg-[#12141D] border border-slate-200 dark:border-white/15 px-3 text-xs"
+                      className="min-h-[42px] rounded-xl bg-slate-50 dark:bg-[#12141D] border border-slate-200 dark:border-white/15 px-3 text-xs"
                     />
                     <input
                       type="text"
                       dir="ltr"
+                      required
                       value={newSizeBarcode}
                       onChange={(e) => setNewSizeBarcode(e.target.value)}
                       placeholder="SZ-075ML"
-                      className="min-h-[40px] flex-1 rounded-xl bg-slate-50 dark:bg-[#12141D] border border-slate-200 dark:border-white/15 px-3 text-xs font-mono"
+                      className="min-h-[42px] rounded-xl bg-slate-50 dark:bg-[#12141D] border border-slate-200 dark:border-white/15 px-3 text-xs font-mono"
+                    />
+                    <input
+                      type="number"
+                      min={0}
+                      required
+                      value={newSizePrice}
+                      onChange={(e) => setNewSizePrice(e.target.value)}
+                      placeholder="سعر البيع (د.ج)"
+                      className="min-h-[42px] rounded-xl bg-slate-50 dark:bg-[#12141D] border border-slate-200 dark:border-white/15 px-3 text-xs"
+                    />
+                    <input
+                      type="number"
+                      min={1}
+                      max={100}
+                      required
+                      value={newSizeConc}
+                      onChange={(e) => setNewSizeConc(e.target.value)}
+                      placeholder="نسبة المركز %"
+                      className="min-h-[42px] rounded-xl bg-slate-50 dark:bg-[#12141D] border border-slate-200 dark:border-white/15 px-3 text-xs"
                     />
                     <button
                       type="submit"
-                      className="min-h-[40px] px-4 rounded-xl bg-[#D4AF37] text-[#12141D] text-xs font-bold cursor-pointer"
+                      className="col-span-2 sm:col-span-1 min-h-[42px] px-4 rounded-xl bg-[#D4AF37] text-[#12141D] text-xs font-bold cursor-pointer"
                     >
-                      إضافة
+                      إضافة الحجم
                     </button>
                   </form>
                 </div>

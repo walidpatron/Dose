@@ -301,6 +301,16 @@ export function PosSalePanel({
             onBlur={() => setVolumeClamped(Number(customVolumeInput) || 30)}
             className="w-24 min-h-[38px] rounded-xl bg-slate-50 dark:bg-[#12141D] border border-slate-200 dark:border-white/15 px-3 text-xs font-bold tabular-nums text-center focus:outline-none focus:border-[#D4AF37]"
           />
+          {(() => {
+            const matched = bottleSizes.find((s) => s.volumeMl === selectedVolumeMl);
+            const conc = Math.max(1, Math.min(100, Number(matched?.concentrationPercent ?? 100)));
+            const deduct = Math.max(1, Math.min(selectedVolumeMl, Math.round((selectedVolumeMl * conc) / 100)));
+            return (
+              <span className="text-[11px] text-slate-500 dark:text-[#A0A5B8]">
+                مركز {conc}% · خصم: <strong className="text-[#D4AF37] tabular-nums">{deduct} ملل</strong>
+              </span>
+            );
+          })()}
         </div>
       </div>
 

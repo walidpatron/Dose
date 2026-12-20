@@ -224,12 +224,14 @@ service cloud.firestore {
 
     function isValidBottleSize(data) {
       return data.keys().hasAll(['id', 'storeId', 'volumeMl', 'labelAr', 'barcode'])
-        && data.keys().hasOnly(['id', 'storeId', 'volumeMl', 'labelAr', 'barcode'])
+        && data.keys().hasOnly(['id', 'storeId', 'volumeMl', 'labelAr', 'barcode', 'sellingPriceDzd', 'concentrationPercent'])
         && isValidId(data.id)
         && isValidId(data.storeId)
         && data.volumeMl is int && data.volumeMl >= 5 && data.volumeMl <= 200
         && isStr(data.labelAr, 1, 80)
-        && isStr(data.barcode, 1, 64);
+        && isStr(data.barcode, 1, 64)
+        && (!('sellingPriceDzd' in data) || (data.sellingPriceDzd is number && data.sellingPriceDzd >= 0))
+        && (!('concentrationPercent' in data) || (data.concentrationPercent is number && data.concentrationPercent >= 1 && data.concentrationPercent <= 100));
     }
 
     function isValidOffer(data) {
@@ -249,7 +251,7 @@ service cloud.firestore {
 
     function isValidTransaction(data) {
       return data.keys().hasAll(['txId', 'storeId', 'customerUid', 'customerName', 'shortCardId', 'staffUid', 'staffName', 'staffRole', 'type', 'isFreeGift', 'eligibleBefore', 'eligibleAfter', 'rewardsBefore', 'rewardsAfter', 'createdAt'])
-        && data.keys().hasOnly(['txId', 'storeId', 'customerUid', 'customerName', 'shortCardId', 'staffUid', 'staffName', 'staffRole', 'type', 'productId', 'productName', 'volumeMl', 'bottleSizeBarcode', 'isFreeGift', 'eligibleBefore', 'eligibleAfter', 'rewardsBefore', 'rewardsAfter', 'reversedTxId', 'reversalReason', 'createdAt'])
+        && data.keys().hasOnly(['txId', 'storeId', 'customerUid', 'customerName', 'shortCardId', 'staffUid', 'staffName', 'staffRole', 'type', 'productId', 'productName', 'volumeMl', 'bottleSizeBarcode', 'salePriceDzd', 'concentrationPercent', 'deductedOilMl', 'isFreeGift', 'eligibleBefore', 'eligibleAfter', 'rewardsBefore', 'rewardsAfter', 'reversedTxId', 'reversalReason', 'createdAt'])
         && isValidId(data.txId)
         && isValidId(data.storeId)
         && isValidId(data.customerUid)
@@ -263,6 +265,9 @@ service cloud.firestore {
         && isOptStr(data, 'productName', 150)
         && (!('volumeMl' in data) || (data.volumeMl is int && data.volumeMl >= 5 && data.volumeMl <= 200))
         && isOptStr(data, 'bottleSizeBarcode', 64)
+        && (!('salePriceDzd' in data) || (data.salePriceDzd is number && data.salePriceDzd >= 0))
+        && (!('concentrationPercent' in data) || (data.concentrationPercent is number && data.concentrationPercent >= 1 && data.concentrationPercent <= 100))
+        && (!('deductedOilMl' in data) || (data.deductedOilMl is int && data.deductedOilMl >= 1 && data.deductedOilMl <= 200))
         && data.isFreeGift is bool
         && data.eligibleBefore is int && data.eligibleBefore >= 0 && data.eligibleBefore <= 20
         && data.eligibleAfter is int && data.eligibleAfter >= 0 && data.eligibleAfter <= 20
@@ -620,7 +625,7 @@ service cloud.firestore {
             isActiveStoreMerchant(storeId) ||
             (isActiveStoreEmployee(storeId)
               && incoming().diff(existing()).affectedKeys().hasOnly(['stockMl', 'updatedAt'])
-              && incoming().stockMl <= existing().stockMl - 5
+              && incoming().stockMl <= existing().stockMl - 1
               && incoming().stockMl >= existing().stockMl - 200)
           );
         allow delete: if isValidId(storeId) && isValidId(productId) && isActiveStoreMerchant(storeId);

@@ -5,7 +5,6 @@ import {
   browserSessionPersistence,
   getAuth,
   GoogleAuthProvider,
-  indexedDBLocalPersistence,
   initializeAuth,
   type Auth,
 } from 'firebase/auth';
@@ -20,11 +19,7 @@ export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
 function createResilientAuth(): Auth {
   try {
     return initializeAuth(app, {
-      persistence: [
-        indexedDBLocalPersistence,
-        browserLocalPersistence,
-        browserSessionPersistence,
-      ],
+      persistence: [browserLocalPersistence, browserSessionPersistence],
       popupRedirectResolver: browserPopupRedirectResolver,
     });
   } catch {

@@ -114,6 +114,16 @@ export function AuthScreen({
           'متصفح الهاتف منع تخزين جلسة Google (فقدان الحالة الأولية). افتح رابط التطبيق مباشرة في متصفح Chrome أو Safari (وليس داخل متصفح تطبيق آخر)، وتأكد من السماح بملفات تعريف الارتباط (Cookies).',
       };
     }
+    if (
+      code === 'auth/internal-error' ||
+      (err instanceof Error && err.message.includes('DB_TIMEOUT'))
+    ) {
+      return {
+        code: 'auth/internal-error',
+        message:
+          'حدث بطء أو تعليق مؤقت في تخزين المتصفح (DB_TIMEOUT). أعد تحديث الصفحة أو أغلق التبويب وافتحه مجدداً ثم حاول تسجيل الدخول.',
+      };
+    }
     if (code === 'auth/network-request-failed') {
       return { code, message: 'تعذّر الاتصال بخوادم المصادقة. تحقق من الإنترنت وحاول مجدداً.' };
     }

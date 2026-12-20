@@ -144,6 +144,8 @@ export interface BottleSizeDoc {
   volumeMl: number;
   labelAr: string;
   barcode: string;
+  sellingPriceDzd?: number;
+  concentrationPercent?: number;
 }
 
 export interface OfferDoc {
@@ -173,6 +175,9 @@ export interface LoyaltyTxDoc {
   productName?: string;
   volumeMl?: number;
   bottleSizeBarcode?: string;
+  salePriceDzd?: number;
+  concentrationPercent?: number;
+  deductedOilMl?: number;
   isFreeGift: boolean;
   eligibleBefore: number;
   eligibleAfter: number;
