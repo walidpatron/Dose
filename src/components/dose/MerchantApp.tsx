@@ -60,6 +60,7 @@ import type {
 } from '../../types/dose';
 import { CameraQrScanner } from '../qr/CameraQrScanner';
 import { PWAInstallButton } from '../pwa/PWAInstallButton';
+import { PosSalePanel } from './PosSalePanel';
 import { QrConfirmModal } from './QrConfirmModal';
 import { SettingsView } from './SettingsView';
 
@@ -71,7 +72,6 @@ interface MerchantAppProps {
   onChangeTheme: (theme: AppTheme) => void;
   onProfileUpdated: (next: Partial<UserProfile>) => void;
   onSignOut: () => void;
-  onOpenDevTools: () => void;
 }
 
 type MerchantTab = 'DASH' | 'SCAN' | 'STOCK' | 'STAFF' | 'OFFERS' | 'SETTINGS';
@@ -85,7 +85,6 @@ export function MerchantApp({
   onChangeTheme,
   onProfileUpdated,
   onSignOut,
-  onOpenDevTools,
 }: MerchantAppProps) {
   const t = I18N[lang];
   const [tab, setTab] = useState<MerchantTab>('DASH');
@@ -105,8 +104,12 @@ export function MerchantApp({
   const [copiedLink, setCopiedLink] = useState(false);
 
   // Scanner & Confirm Modal
-  const [showScanner, setShowScanner] = useState(false);
   const [showProductBarcodeScan, setShowProductBarcodeScan] = useState(false);
+  const [verifyingQr, setVerifyingQr] = useState(false);
+  const [pendingSaleDraft, setPendingSaleDraft] = useState<{
+    productId: string;
+    volumeMl: number;
+  }>({ productId: '', volumeMl: 30 });
   const [verifiedPayload, setVerifiedPayload] = useState<VerifiedQrPayload | null>(null);
 
   // Report period
@@ -272,14 +275,20 @@ export function MerchantApp({
     }
   };
 
-  const handleQrScanned = async (raw: string) => {
+  const handleQrScanned = async (
+    raw: string,
+    draftSale: { productId: string; volumeMl: number },
+  ) => {
     if (!storeId) return;
-    setShowScanner(false);
+    setVerifyingQr(true);
+    setPendingSaleDraft(draftSale);
     try {
       const verified = await verifyScannedQrToken(raw, storeId);
       setVerifiedPayload(verified);
     } catch {
       setFeedback('رمز QR غير صالح أو تابع لمحل آخر.');
+    } finally {
+      setVerifyingQr(false);
     }
   };
 
@@ -608,7 +617,7 @@ export function MerchantApp({
                         >
                           <div className="min-w-0">
                             <p className="font-bold">
-                              {tx.customerName} · {tx.type}
+                              {tx.customerName} · {tx.isFreeGift ? 'مكافأة مجانية' : tx.type === 'REVERSAL' ? 'عكس عملية' : tx.productName || 'عملية شراء'}
                               {tx.volumeMl ? ` · ${tx.volumeMl} ملل` : ''}
                             </p>
                             <p className="text-slate-500 dark:text-[#A0A5B8]">
@@ -637,26 +646,16 @@ export function MerchantApp({
             )}
 
             {tab === 'SCAN' && (
-              <div className="max-w-xl mx-auto space-y-4">
-                {!showScanner ? (
-                  <div className="rounded-3xl bg-white dark:bg-[#191C28] border border-slate-200 dark:border-white/10 p-8 text-center space-y-4">
-                    <QrCode className="w-12 h-12 text-[#D4AF37] mx-auto" />
-                    <h2 className="text-lg font-bold">{t.scanCard}</h2>
-                    <button
-                      type="button"
-                      onClick={() => setShowScanner(true)}
-                      className="w-full min-h-[54px] rounded-2xl bg-[#D4AF37] text-[#12141D] text-sm font-bold cursor-pointer"
-                    >
-                      تشغيل ماسح الكاميرا
-                    </button>
-                  </div>
-                ) : (
-                  <CameraQrScanner
-                    title={t.scanCard}
-                    onScan={(code) => void handleQrScanned(code)}
-                    onClose={() => setShowScanner(false)}
-                  />
-                )}
+              <div className="max-w-xl mx-auto">
+                <PosSalePanel
+                  storeTitle={store?.name ?? 'نقطة البيع'}
+                  products={products}
+                  bottleSizes={bottleSizes}
+                  verifying={verifyingQr}
+                  onScanCustomerQr={(rawQr, draftSale) =>
+                    void handleQrScanned(rawQr, draftSale)
+                  }
+                />
               </div>
             )}
 
@@ -681,6 +680,7 @@ export function MerchantApp({
                   {showProductBarcodeScan && (
                     <CameraQrScanner
                       title="مسح باركود العطر الجديد"
+                      scanMode="barcode"
                       onScan={(code) => {
                         setProdBarcode(code);
                         setShowProductBarcodeScan(false);
@@ -1191,7 +1191,6 @@ export function MerchantApp({
                   onChangeTheme={onChangeTheme}
                   onProfileUpdated={onProfileUpdated}
                   onSignOut={onSignOut}
-                  onOpenDevTools={onOpenDevTools}
                 />
               </div>
             )}
@@ -1205,8 +1204,11 @@ export function MerchantApp({
           staffProfile={profile}
           products={products}
           bottleSizes={bottleSizes}
+          initialProductId={pendingSaleDraft.productId}
+          initialVolumeMl={pendingSaleDraft.volumeMl}
           onSuccess={(msg) => {
             setVerifiedPayload(null);
+            setPendingSaleDraft({ productId: '', volumeMl: 30 });
             setFeedback(msg);
             void loadAll();
           }}

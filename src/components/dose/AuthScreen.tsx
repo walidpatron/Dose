@@ -3,7 +3,9 @@ import {
   AlertCircle,
   BadgeCheck,
   Briefcase,
+  Check,
   Code2,
+  Copy,
   KeyRound,
   Moon,
   Phone,
@@ -69,33 +71,105 @@ export function AuthScreen({
 
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [errorCode, setErrorCode] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
+  const [copiedHost, setCopiedHost] = useState(false);
+  const [copiedAppUrl, setCopiedAppUrl] = useState(false);
 
-  const translateAuthError = (err: unknown): string => {
+  const currentHost = typeof window !== 'undefined' ? window.location.hostname : '';
+  const currentUrl = typeof window !== 'undefined' ? window.location.href : '';
+  const isInAppBrowser =
+    typeof navigator !== 'undefined' &&
+    /FBAN|FBAV|Instagram|Messenger|WhatsApp|Line|MicroMessenger|Snapchat|Twitter|Telegram|; wv\)/i.test(
+      navigator.userAgent || '',
+    );
+
+  const translateAuthError = (err: unknown): { code: string; message: string } => {
     const code = (err as { code?: string })?.code ?? '';
-    if (code === 'auth/popup-closed-by-user') return 'تم إغلاق نافذة تسجيل الدخول قبل الإكمال.';
+    if (code === 'auth/unauthorized-domain') {
+      return {
+        code,
+        message: `هذا النطاق (${currentHost}) غير مضاف بعد إلى قائمة النطاقات المصرّح بها في Firebase Console. أضفه في: Authentication ← Settings ← Authorized domains.`,
+      };
+    }
+    if (code === 'auth/popup-closed-by-user') {
+      return { code, message: 'تم إغلاق نافذة تسجيل الدخول قبل الإكمال.' };
+    }
+    if (code === 'auth/popup-blocked') {
+      return {
+        code,
+        message: 'قام المتصفح بحظر نافذة تسجيل الدخول. اسمح بالنوافذ المنبثقة (Pop-ups) لهذا الموقع أو افتحه في Chrome / Safari.',
+      };
+    }
     if (code === 'auth/operation-not-allowed') {
-      return 'الدخول برقم الهاتف وكلمة السر غير مفعّل بعد في Firebase Console. استخدم حساب Google أو فعّل Email/Password من لوحة Firebase.';
+      return {
+        code,
+        message: 'الدخول برقم الهاتف وكلمة السر غير مفعّل بعد في Firebase Console. فعّل خيار Email/Password من: Authentication ← Sign-in method.',
+      };
+    }
+    if (code === 'auth/missing-initial-state' || code === 'auth/web-storage-unsupported') {
+      return {
+        code,
+        message:
+          'متصفح الهاتف منع تخزين جلسة Google (فقدان الحالة الأولية). افتح رابط التطبيق مباشرة في متصفح Chrome أو Safari (وليس داخل متصفح تطبيق آخر)، وتأكد من السماح بملفات تعريف الارتباط (Cookies).',
+      };
+    }
+    if (code === 'auth/network-request-failed') {
+      return { code, message: 'تعذّر الاتصال بخوادم المصادقة. تحقق من الإنترنت وحاول مجدداً.' };
     }
     if (code === 'auth/invalid-credential' || code === 'auth/wrong-password') {
-      return 'رقم الهاتف أو كلمة المرور غير صحيحة.';
+      return { code, message: 'رقم الهاتف أو كلمة المرور غير صحيحة.' };
     }
-    if (code === 'auth/user-not-found') return 'لا يوجد حساب مسجل بهذا الرقم.';
-    if (code === 'auth/email-already-in-use') return 'رقم الهاتف مسجل بالفعل بحساب آخر.';
-    if (code === 'auth/weak-password') return 'كلمة المرور يجب أن تتكون من 6 أحرف على الأقل.';
-    if (code === 'auth/too-many-requests') return 'تم تجاوز عدد المحاولات المسموح به. انتظر قليلاً ثم أعد المحاولة.';
-    return err instanceof Error ? err.message : 'تعذّر إتمام المصادقة حالياً.';
+    if (code === 'auth/user-not-found') return { code, message: 'لا يوجد حساب مسجل بهذا الرقم.' };
+    if (code === 'auth/email-already-in-use') return { code, message: 'رقم الهاتف مسجل بالفعل بحساب آخر.' };
+    if (code === 'auth/weak-password') return { code, message: 'كلمة المرور يجب أن تتكون من 6 أحرف على الأقل.' };
+    if (code === 'auth/too-many-requests') {
+      return { code, message: 'تم تجاوز عدد المحاولات المسموح به. انتظر قليلاً ثم أعد المحاولة.' };
+    }
+    return {
+      code,
+      message: err instanceof Error ? err.message : 'تعذّر إتمام المصادقة حالياً.',
+    };
+  };
+
+  const clearAlerts = () => {
+    setErrorMsg(null);
+    setErrorCode(null);
+    setSuccessMsg(null);
+  };
+
+  const handleCopyHost = async () => {
+    if (!currentHost) return;
+    try {
+      await navigator.clipboard.writeText(currentHost);
+      setCopiedHost(true);
+      setTimeout(() => setCopiedHost(false), 2000);
+    } catch {
+      // Fallback ignored on restricted clipboard
+    }
+  };
+
+  const handleCopyAppUrl = async () => {
+    if (!currentUrl) return;
+    try {
+      await navigator.clipboard.writeText(currentUrl);
+      setCopiedAppUrl(true);
+      setTimeout(() => setCopiedAppUrl(false), 2000);
+    } catch {
+      // Fallback ignored on restricted clipboard
+    }
   };
 
   const handleGoogleSignIn = async () => {
-    setErrorMsg(null);
-    setSuccessMsg(null);
+    clearAlerts();
     setLoading(true);
     try {
       await signInWithGooglePopup();
       await onAuthenticated();
     } catch (err) {
-      setErrorMsg(translateAuthError(err));
+      const mapped = translateAuthError(err);
+      setErrorCode(mapped.code);
+      setErrorMsg(mapped.message);
     } finally {
       setLoading(false);
     }
@@ -103,13 +177,17 @@ export function AuthScreen({
 
   const handlePhoneAuth = async (e: React.FormEvent) => {
     e.preventDefault();
-    setErrorMsg(null);
-    setSuccessMsg(null);
+    clearAlerts();
     setLoading(true);
     try {
       if (authMode === 'RESET') {
+        if (!resetTarget.includes('@')) {
+          setErrorMsg('استرجاع كلمة المرور عبر الرابط يعمل فقط مع البريد الإلكتروني الحقيقي.');
+          setLoading(false);
+          return;
+        }
         await sendAccountPasswordReset(resetTarget);
-        setSuccessMsg('تم إرسال رابط استرجاع كلمة المرور إن كان الحساب مسجلاً ببريد صالح.');
+        setSuccessMsg('تم إرسال رابط استرجاع كلمة المرور إلى بريدك الإلكتروني.');
       } else if (authMode === 'LOGIN') {
         await signInWithPhoneAndPassword(phone, password);
         await onAuthenticated();
@@ -123,7 +201,9 @@ export function AuthScreen({
         await onAuthenticated();
       }
     } catch (err) {
-      setErrorMsg(translateAuthError(err));
+      const mapped = translateAuthError(err);
+      setErrorCode(mapped.code);
+      setErrorMsg(mapped.message);
     } finally {
       setLoading(false);
     }
@@ -132,7 +212,7 @@ export function AuthScreen({
   const handleCompleteOnboarding = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!firebaseUser) return;
-    setErrorMsg(null);
+    clearAlerts();
     setLoading(true);
     try {
       if (roleTab === 'CUSTOMER') {
@@ -263,7 +343,10 @@ export function AuthScreen({
                 <button
                   key={item.id}
                   type="button"
-                  onClick={() => setRoleTab(item.id)}
+                  onClick={() => {
+                    setRoleTab(item.id);
+                    clearAlerts();
+                  }}
                   className={`min-h-[56px] rounded-2xl flex flex-col items-center justify-center gap-1 text-xs font-bold transition-colors cursor-pointer ${
                     roleTab === item.id
                       ? 'bg-[#D4AF37] text-[#12141D]'
@@ -502,7 +585,7 @@ export function AuthScreen({
                       type="button"
                       onClick={() => {
                         setRoleTab(item.id);
-                        setErrorMsg(null);
+                        clearAlerts();
                       }}
                       className={`min-h-[60px] rounded-2xl flex flex-col items-center justify-center gap-1.5 text-xs font-bold transition-colors cursor-pointer ${
                         roleTab === item.id
@@ -523,6 +606,25 @@ export function AuthScreen({
                 {roleTab === 'EMPLOYEE' && 'دخول مخصص لموظفي المحلات المدعوين من قِبل التاجر فقط. لا يمكن التسجيل ذاتياً.'}
               </div>
 
+              {isInAppBrowser && (
+                <div className="rounded-2xl bg-amber-500/10 border border-amber-500/30 p-3.5 text-xs text-amber-800 dark:text-amber-200 space-y-2 leading-relaxed">
+                  <p className="font-bold">
+                    أنت تفتح التطبيق داخل متصفح مدمج (قد يسبب خطأ فقدان الحالة الأولية مع Google).
+                  </p>
+                  <p>
+                    انسخ الرابط وافتحه مباشرة في <strong>Chrome</strong> أو <strong>Safari</strong> لتسجيل الدخول بدون مشاكل.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => void handleCopyAppUrl()}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-amber-600 hover:bg-amber-700 text-white px-3 py-1.5 text-[11px] font-bold cursor-pointer"
+                  >
+                    {copiedAppUrl ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                    <span>{copiedAppUrl ? 'تم نسخ الرابط' : 'نسخ رابط التطبيق'}</span>
+                  </button>
+                </div>
+              )}
+
               {/* Primary Google Sign-In */}
               <button
                 type="button"
@@ -542,8 +644,7 @@ export function AuthScreen({
                   type="button"
                   onClick={() => {
                     setUsePhoneForm((v) => !v);
-                    setErrorMsg(null);
-                    setSuccessMsg(null);
+                    clearAlerts();
                   }}
                   className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-600 dark:text-[#A0A5B8] hover:text-[#D4AF37] cursor-pointer min-h-[36px]"
                 >
@@ -562,7 +663,10 @@ export function AuthScreen({
                   <div className="grid grid-cols-3 gap-1.5 p-1 bg-slate-100 dark:bg-[#12141D] rounded-xl text-xs font-bold">
                     <button
                       type="button"
-                      onClick={() => setAuthMode('LOGIN')}
+                      onClick={() => {
+                        setAuthMode('LOGIN');
+                        clearAlerts();
+                      }}
                       className={`py-2 rounded-lg cursor-pointer ${
                         authMode === 'LOGIN'
                           ? 'bg-white dark:bg-[#202434] text-slate-900 dark:text-[#D4AF37] shadow-sm'
@@ -573,7 +677,10 @@ export function AuthScreen({
                     </button>
                     <button
                       type="button"
-                      onClick={() => setAuthMode('REGISTER')}
+                      onClick={() => {
+                        setAuthMode('REGISTER');
+                        clearAlerts();
+                      }}
                       className={`py-2 rounded-lg cursor-pointer ${
                         authMode === 'REGISTER'
                           ? 'bg-white dark:bg-[#202434] text-slate-900 dark:text-[#D4AF37] shadow-sm'
@@ -584,7 +691,10 @@ export function AuthScreen({
                     </button>
                     <button
                       type="button"
-                      onClick={() => setAuthMode('RESET')}
+                      onClick={() => {
+                        setAuthMode('RESET');
+                        clearAlerts();
+                      }}
                       className={`py-2 rounded-lg cursor-pointer ${
                         authMode === 'RESET'
                           ? 'bg-white dark:bg-[#202434] text-slate-900 dark:text-[#D4AF37] shadow-sm'
@@ -596,15 +706,20 @@ export function AuthScreen({
                   </div>
 
                   {authMode === 'RESET' ? (
-                    <input
-                      type="text"
-                      dir="ltr"
-                      required
-                      value={resetTarget}
-                      onChange={(e) => setResetTarget(e.target.value)}
-                      placeholder="البريد الإلكتروني أو رقم الهاتف"
-                      className="w-full min-h-[44px] rounded-xl bg-slate-50 dark:bg-[#12141D] border border-slate-200 dark:border-white/15 px-3.5 text-sm focus:outline-none focus:border-[#D4AF37]"
-                    />
+                    <div className="space-y-1.5">
+                      <input
+                        type="email"
+                        dir="ltr"
+                        required
+                        value={resetTarget}
+                        onChange={(e) => setResetTarget(e.target.value)}
+                        placeholder="example@email.com"
+                        className="w-full min-h-[44px] rounded-xl bg-slate-50 dark:bg-[#12141D] border border-slate-200 dark:border-white/15 px-3.5 text-sm focus:outline-none focus:border-[#D4AF37]"
+                      />
+                      <p className="text-[11px] text-slate-500 dark:text-[#A0A5B8] leading-relaxed">
+                        روابط استرجاع كلمة المرور تعمل فقط مع عناوين البريد الإلكتروني الحقيقية.
+                      </p>
+                    </div>
                   ) : (
                     <>
                       {authMode === 'REGISTER' && (
@@ -657,9 +772,38 @@ export function AuthScreen({
               )}
 
               {errorMsg && (
-                <div className="flex items-start gap-2 rounded-xl bg-rose-500/10 border border-rose-500/25 p-3 text-xs text-rose-600 dark:text-rose-300 leading-relaxed">
-                  <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
-                  <span>{errorMsg}</span>
+                <div className="rounded-xl bg-rose-500/10 border border-rose-500/25 p-3 text-xs text-rose-600 dark:text-rose-300 leading-relaxed space-y-2.5">
+                  <div className="flex items-start gap-2">
+                    <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                    <span>{errorMsg}</span>
+                  </div>
+                  {errorCode === 'auth/unauthorized-domain' && currentHost && (
+                    <div className="flex items-center justify-between gap-2 rounded-lg bg-black/5 dark:bg-black/25 px-2.5 py-2 border border-rose-500/20">
+                      <code
+                        dir="ltr"
+                        className="text-[11px] font-mono break-all text-rose-700 dark:text-rose-200"
+                      >
+                        {currentHost}
+                      </code>
+                      <button
+                        type="button"
+                        onClick={() => void handleCopyHost()}
+                        className="shrink-0 inline-flex items-center gap-1 rounded-md bg-rose-600 hover:bg-rose-700 text-white px-2.5 py-1 text-[11px] font-bold cursor-pointer"
+                      >
+                        {copiedHost ? (
+                          <>
+                            <Check className="w-3 h-3" />
+                            <span>تم النسخ</span>
+                          </>
+                        ) : (
+                          <>
+                            <Copy className="w-3 h-3" />
+                            <span>نسخ النطاق</span>
+                          </>
+                        )}
+                      </button>
+                    </div>
+                  )}
                 </div>
               )}
               {successMsg && (

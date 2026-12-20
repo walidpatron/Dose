@@ -435,29 +435,41 @@ export function CustomerApp({
                   </div>
                 ) : (
                   <div className="rounded-3xl bg-white dark:bg-[#191C28] border border-slate-200 dark:border-white/10 divide-y divide-slate-100 dark:divide-white/5 overflow-hidden">
-                    {transactions.map((tx) => (
-                      <div key={tx.txId} className="p-4 flex items-center justify-between gap-3">
-                        <div className="min-w-0">
-                          <p className="text-sm font-bold truncate">
-                            {tx.type === 'PURCHASE' && (tx.productName || 'عملية شراء مؤهلة')}
-                            {tx.type === 'REWARD_REDEEM' && 'استبدال مكافأة مجانية 5+1'}
-                            {tx.type === 'REVERSAL' && 'تصحيح عملية سابقة'}
-                          </p>
-                          <p className="text-[11px] text-slate-500 dark:text-[#A0A5B8] mt-0.5">
-                            بواسطة: {tx.staffName}
-                            {tx.volumeMl ? ` · ${tx.volumeMl} ملل` : ''}
-                          </p>
+                    {transactions.map((tx) => {
+                      const createdDate = tx.createdAt?.toDate
+                        ? tx.createdAt.toDate().toLocaleDateString('ar-DZ', {
+                            day: '2-digit',
+                            month: '2-digit',
+                            year: 'numeric',
+                          })
+                        : '';
+                      return (
+                        <div key={tx.txId} className="p-4 flex items-center justify-between gap-3">
+                          <div className="min-w-0 space-y-0.5">
+                            <p className="text-sm font-bold truncate">
+                              {tx.type === 'PURCHASE' && (tx.productName || 'عملية شراء مؤهلة')}
+                              {tx.type === 'REWARD_REDEEM' && 'استبدال مكافأة مجانية 5+1'}
+                              {tx.type === 'REVERSAL' && 'تصحيح عملية سابقة'}
+                            </p>
+                            <p className="text-[11px] font-semibold text-[#D4AF37]">
+                              {tx.volumeMl ? `حجم القارورة: ${tx.volumeMl} ملل` : 'عملية ولاء'}
+                              {createdDate ? ` · ${createdDate}` : ''}
+                            </p>
+                            <p className="text-[11px] text-slate-500 dark:text-[#A0A5B8]">
+                              بواسطة: {tx.staffName}
+                            </p>
+                          </div>
+                          <div className="text-end shrink-0">
+                            <p className="text-xs font-bold text-[#D4AF37] tabular-nums">
+                              {tx.eligibleAfter}/{requiredPurchases}
+                            </p>
+                            <p className="text-[10px] text-slate-500 dark:text-[#A0A5B8]">
+                              {tx.isFreeGift ? 'هدية' : tx.type === 'REVERSAL' ? 'عكس' : '+1 مؤهلة'}
+                            </p>
+                          </div>
                         </div>
-                        <div className="text-end shrink-0">
-                          <p className="text-xs font-bold text-[#D4AF37] tabular-nums">
-                            {tx.eligibleAfter}/{requiredPurchases}
-                          </p>
-                          <p className="text-[10px] text-slate-500 dark:text-[#A0A5B8]">
-                            {tx.isFreeGift ? 'هدية' : tx.type === 'REVERSAL' ? 'عكس' : '+1 مؤهلة'}
-                          </p>
-                        </div>
-                      </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 )}
               </div>

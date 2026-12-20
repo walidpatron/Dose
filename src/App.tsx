@@ -210,7 +210,6 @@ export default function App() {
           onChangeTheme={handleChangeTheme}
           onProfileUpdated={handleProfileUpdated}
           onSignOut={handleSignOut}
-          onOpenDevTools={() => setShowDevTools(true)}
         />
       ) : profile.role === 'EMPLOYEE' ? (
         <EmployeeApp

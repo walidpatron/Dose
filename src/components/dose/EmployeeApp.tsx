@@ -25,8 +25,8 @@ import type {
   UserProfile,
   VerifiedQrPayload,
 } from '../../types/dose';
-import { CameraQrScanner } from '../qr/CameraQrScanner';
 import { PWAInstallButton } from '../pwa/PWAInstallButton';
+import { PosSalePanel } from './PosSalePanel';
 import { QrConfirmModal } from './QrConfirmModal';
 import { SettingsView } from './SettingsView';
 
@@ -59,7 +59,10 @@ export function EmployeeApp({
   const [products, setProducts] = useState<ProductDoc[]>([]);
   const [bottleSizes, setBottleSizes] = useState<BottleSizeDoc[]>([]);
   const [myLogs, setMyLogs] = useState<LoyaltyTxDoc[]>([]);
-  const [showScanner, setShowScanner] = useState(false);
+  const [pendingSaleDraft, setPendingSaleDraft] = useState<{
+    productId: string;
+    volumeMl: number;
+  }>({ productId: '', volumeMl: 30 });
   const [verifiedPayload, setVerifiedPayload] = useState<VerifiedQrPayload | null>(null);
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
   const [verifying, setVerifying] = useState(false);
@@ -86,11 +89,14 @@ export function EmployeeApp({
     void loadStoreData();
   }, [loadStoreData]);
 
-  const handleQrScanned = async (raw: string) => {
+  const handleQrScanned = async (
+    raw: string,
+    draftSale: { productId: string; volumeMl: number },
+  ) => {
     if (!profile.storeId) return;
     setVerifying(true);
     setFeedback(null);
-    setShowScanner(false);
+    setPendingSaleDraft(draftSale);
     try {
       const verified = await verifyScannedQrToken(raw, profile.storeId);
       setVerifiedPayload(verified);
@@ -172,38 +178,15 @@ export function EmployeeApp({
 
         {tab === 'SCAN' && (
           <div className="space-y-5">
-            {!showScanner ? (
-              <div className="rounded-3xl bg-white dark:bg-[#191C28] border border-slate-200 dark:border-white/10 p-8 text-center space-y-5">
-                <div className="w-20 h-20 rounded-3xl bg-[#D4AF37]/15 text-[#D4AF37] flex items-center justify-center mx-auto">
-                  <QrCode className="w-10 h-10" />
-                </div>
-                <div className="space-y-1.5">
-                  <h1 className="text-xl font-bold">{store?.name ?? 'نقطة البيع'}</h1>
-                  <p className="text-xs text-slate-500 dark:text-[#A0A5B8]">
-                    اضغط أدناه لفتح كاميرا الهاتف ومسح بطاقة ولاء الزبون بسرعة بيد واحدة
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  disabled={verifying}
-                  onClick={() => {
-                    setFeedback(null);
-                    setShowScanner(true);
-                  }}
-                  className="w-full min-h-[60px] rounded-2xl bg-[#D4AF37] text-[#12141D] text-base font-bold hover:bg-[#c5a02d] transition-colors flex items-center justify-center gap-2.5 cursor-pointer shadow-lg shadow-[#D4AF37]/20"
-                >
-                  <QrCode className="w-6 h-6" />
-                  <span>{verifying ? 'جاري التحقق من البطاقة...' : t.scanCard}</span>
-                </button>
-              </div>
-            ) : (
-              <CameraQrScanner
-                title={t.scanCard}
-                autoStart={false}
-                onScan={(code) => void handleQrScanned(code)}
-                onClose={() => setShowScanner(false)}
-              />
-            )}
+            <PosSalePanel
+              storeTitle={store?.name ?? 'نقطة البيع'}
+              products={products}
+              bottleSizes={bottleSizes}
+              verifying={verifying}
+              onScanCustomerQr={(rawQr, draftSale) =>
+                void handleQrScanned(rawQr, draftSale)
+              }
+            />
 
             {/* Quick recent operations by THIS employee (no prices or revenue shown!) */}
             <div className="rounded-3xl bg-white dark:bg-[#191C28] border border-slate-200 dark:border-white/10 p-5 space-y-3">
@@ -219,7 +202,7 @@ export function EmployeeApp({
                       <div className="min-w-0">
                         <p className="font-bold truncate">{tx.customerName}</p>
                         <p className="text-slate-500 dark:text-[#A0A5B8]">
-                          {tx.isFreeGift ? 'استبدال هدية 5+1' : 'عملية شراء مؤهلة'}
+                          {tx.isFreeGift ? 'استبدال هدية 5+1' : tx.productName || 'عملية شراء مؤهلة'}
                           {tx.volumeMl ? ` · ${tx.volumeMl} ملل` : ''}
                         </p>
                       </div>
@@ -327,8 +310,11 @@ export function EmployeeApp({
           staffProfile={profile}
           products={products}
           bottleSizes={bottleSizes}
+          initialProductId={pendingSaleDraft.productId}
+          initialVolumeMl={pendingSaleDraft.volumeMl}
           onSuccess={(msg) => {
             setVerifiedPayload(null);
+            setPendingSaleDraft({ productId: '', volumeMl: 30 });
             setFeedback({ type: 'ok', text: msg });
             void loadStoreData();
           }}

@@ -252,8 +252,8 @@ export function SettingsView({
         </div>
       )}
 
-      {/* Optional developer tools link (preserves Flutter code explorer & simulator) */}
-      {onOpenDevTools && (
+      {/* Optional developer tools link (hidden for Merchant accounts) */}
+      {onOpenDevTools && profile.role !== 'MERCHANT' && (
         <button
           type="button"
           onClick={onOpenDevTools}
