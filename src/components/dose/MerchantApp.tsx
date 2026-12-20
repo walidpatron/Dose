@@ -136,8 +136,10 @@ export function MerchantApp({
     Record<string, { price: string; conc: string }>
   >({});
 
-  // Restock & delete product state
+  // Restock, manual deduction & delete product state
   const [restockAmounts, setRestockAmounts] = useState<Record<string, string>>({});
+  const [deductAmounts, setDeductAmounts] = useState<Record<string, string>>({});
+  const [stockModes, setStockModes] = useState<Record<string, 'RESTOCK' | 'DEDUCT'>>({});
   const [confirmDeleteProdId, setConfirmDeleteProdId] = useState<string | null>(null);
 
   // Invite Employee form
@@ -373,6 +375,34 @@ export function MerchantApp({
       await loadAll();
     } catch {
       setFeedback('تعذّر تحديث المخزون.');
+    }
+  };
+
+  const handleDeductStock = async (p: ProductDoc, amountOverride?: number) => {
+    if (!storeId) return;
+    if (p.stockMl <= 0) {
+      setFeedback(`مخزون "${p.name}" فارغ بالفعل (0 ملل).`);
+      return;
+    }
+    const rawAmount = amountOverride ?? Number(deductAmounts[p.id] ?? 10);
+    if (Number.isNaN(rawAmount) || rawAmount < 1) {
+      setFeedback('أدخل كمية صحيحة للخصم (1 ملل على الأقل).');
+      return;
+    }
+    const deltaMl = Math.min(p.stockMl, Math.floor(rawAmount));
+    const nextStockMl = Math.max(0, p.stockMl - deltaMl);
+    try {
+      await updateProductStockAndLogRestock({
+        storeId,
+        product: p,
+        newStockMl: nextStockMl,
+        costPricePerMlDzd: pricingMap.get(p.id)?.costPricePerMlDzd ?? 0,
+      });
+      setDeductAmounts((prev) => ({ ...prev, [p.id]: '10' }));
+      setFeedback(`تم إنقاص مخزون "${p.name}" بـ -${deltaMl} ملل (المتبقي: ${nextStockMl} ملل).`);
+      await loadAll();
+    } catch {
+      setFeedback('تعذّر إنقاص المخزون.');
     }
   };
 
@@ -848,6 +878,8 @@ export function MerchantApp({
                   {products.map((p) => {
                     const pr = pricingMap.get(p.id);
                     const restockDraft = restockAmounts[p.id] ?? '100';
+                    const deductDraft = deductAmounts[p.id] ?? '10';
+                    const stockMode = stockModes[p.id] ?? 'RESTOCK';
                     const confirmingDelete = confirmDeleteProdId === p.id;
                     return (
                       <div
@@ -909,52 +941,135 @@ export function MerchantApp({
                           </div>
                         )}
 
-                        {/* Restock controls (minimum 100 ml) */}
+                        {/* Restock (>= 100 ml) & Manual Stock Deduction (-) */}
                         <div className="pt-2 border-t border-slate-100 dark:border-white/5 space-y-2">
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            {[100, 250, 500, 1000].map((amt) => (
-                              <button
-                                key={amt}
-                                type="button"
-                                onClick={() =>
-                                  setRestockAmounts((prev) => ({
-                                    ...prev,
-                                    [p.id]: String(amt),
-                                  }))
-                                }
-                                className={`min-h-[30px] px-2.5 rounded-lg text-[11px] font-bold tabular-nums cursor-pointer ${
-                                  Number(restockDraft) === amt
-                                    ? 'bg-[#D4AF37] text-[#12141D]'
-                                    : 'bg-slate-100 dark:bg-[#12141D] text-slate-600 dark:text-[#A0A5B8] border border-slate-200 dark:border-white/10'
-                                }`}
-                              >
-                                +{amt} ملل
-                              </button>
-                            ))}
-                          </div>
-                          <div className="flex items-center gap-2">
-                            <input
-                              type="number"
-                              min={100}
-                              step={10}
-                              value={restockDraft}
-                              onChange={(e) =>
-                                setRestockAmounts((prev) => ({
-                                  ...prev,
-                                  [p.id]: e.target.value,
-                                }))
-                              }
-                              aria-label="كمية التوريد بالملل"
-                              className="w-28 min-h-[36px] rounded-xl bg-slate-50 dark:bg-[#12141D] border border-slate-200 dark:border-white/15 px-3 text-xs font-bold tabular-nums"
-                            />
+                          <div className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-slate-100 dark:bg-[#12141D]">
                             <button
                               type="button"
-                              onClick={() => void handleRestock(p)}
-                              className="flex-1 min-h-[36px] px-3 rounded-xl bg-slate-900 dark:bg-[#202434] border border-white/10 text-white dark:text-[#D4AF37] text-xs font-bold cursor-pointer"
+                              onClick={() =>
+                                setStockModes((prev) => ({ ...prev, [p.id]: 'RESTOCK' }))
+                              }
+                              className={`min-h-[30px] rounded-lg text-[11px] font-bold cursor-pointer ${
+                                stockMode === 'RESTOCK'
+                                  ? 'bg-[#D4AF37] text-[#12141D]'
+                                  : 'text-slate-600 dark:text-[#A0A5B8]'
+                              }`}
                             >
-                              توريد +{Math.max(100, Number(restockDraft) || 100)} ملل
+                              توريد (+)
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setStockModes((prev) => ({ ...prev, [p.id]: 'DEDUCT' }))
+                              }
+                              className={`min-h-[30px] rounded-lg text-[11px] font-bold cursor-pointer ${
+                                stockMode === 'DEDUCT'
+                                  ? 'bg-rose-600 text-white'
+                                  : 'text-slate-600 dark:text-[#A0A5B8]'
+                              }`}
+                            >
+                              نقص المخزون (-)
                             </button>
                           </div>
+
+                          {stockMode === 'RESTOCK' ? (
+                            <>
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                {[100, 250, 500, 1000].map((amt) => (
+                                  <button
+                                    key={amt}
+                                    type="button"
+                                    onClick={() =>
+                                      setRestockAmounts((prev) => ({
+                                        ...prev,
+                                        [p.id]: String(amt),
+                                      }))
+                                    }
+                                    className={`min-h-[30px] px-2.5 rounded-lg text-[11px] font-bold tabular-nums cursor-pointer ${
+                                      Number(restockDraft) === amt
+                                        ? 'bg-[#D4AF37] text-[#12141D]'
+                                        : 'bg-slate-100 dark:bg-[#12141D] text-slate-600 dark:text-[#A0A5B8] border border-slate-200 dark:border-white/10'
+                                    }`}
+                                  >
+                                    +{amt} ملل
+                                  </button>
+                                ))}
+                              </div>
+                              <div className="flex items-center gap-2">
+                                <input
+                                  type="number"
+                                  min={100}
+                                  step={10}
+                                  value={restockDraft}
+                                  onChange={(e) =>
+                                    setRestockAmounts((prev) => ({
+                                      ...prev,
+                                      [p.id]: e.target.value,
+                                    }))
+                                  }
+                                  aria-label="كمية التوريد بالملل"
+                                  className="w-28 min-h-[36px] rounded-xl bg-slate-50 dark:bg-[#12141D] border border-slate-200 dark:border-white/15 px-3 text-xs font-bold tabular-nums"
+                                />
+                                <button
+                                  type="button"
+                                  onClick={() => void handleRestock(p)}
+                                  className="flex-1 min-h-[36px] px-3 rounded-xl bg-slate-900 dark:bg-[#202434] border border-white/10 text-white dark:text-[#D4AF37] text-xs font-bold cursor-pointer"
+                                >
+                                  توريد +{Math.max(100, Number(restockDraft) || 100)} ملل
+                                </button>
+                              </div>
+                            </>
+                          ) : (
+                            <>
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                {[5, 10, 30, 50, 100].map((amt) => (
+                                  <button
+                                    key={amt}
+                                    type="button"
+                                    disabled={p.stockMl <= 0}
+                                    onClick={() =>
+                                      setDeductAmounts((prev) => ({
+                                        ...prev,
+                                        [p.id]: String(amt),
+                                      }))
+                                    }
+                                    className={`min-h-[30px] px-2.5 rounded-lg text-[11px] font-bold tabular-nums cursor-pointer disabled:opacity-40 ${
+                                      Number(deductDraft) === amt
+                                        ? 'bg-rose-600 text-white'
+                                        : 'bg-slate-100 dark:bg-[#12141D] text-slate-600 dark:text-[#A0A5B8] border border-slate-200 dark:border-white/10'
+                                    }`}
+                                  >
+                                    -{amt} ملل
+                                  </button>
+                                ))}
+                              </div>
+                              <div className="flex items-center gap-2">
+                                <input
+                                  type="number"
+                                  min={1}
+                                  max={Math.max(1, p.stockMl)}
+                                  step={1}
+                                  value={deductDraft}
+                                  onChange={(e) =>
+                                    setDeductAmounts((prev) => ({
+                                      ...prev,
+                                      [p.id]: e.target.value,
+                                    }))
+                                  }
+                                  aria-label="كمية النقص من المخزون بالملل"
+                                  className="w-28 min-h-[36px] rounded-xl bg-slate-50 dark:bg-[#12141D] border border-rose-500/30 px-3 text-xs font-bold tabular-nums"
+                                />
+                                <button
+                                  type="button"
+                                  disabled={p.stockMl <= 0}
+                                  onClick={() => void handleDeductStock(p)}
+                                  className="flex-1 min-h-[36px] px-3 rounded-xl bg-rose-600 text-white text-xs font-bold cursor-pointer disabled:opacity-40"
+                                >
+                                  خصم -{Math.min(p.stockMl, Math.max(1, Math.floor(Number(deductDraft) || 1)))} ملل
+                                </button>
+                              </div>
+                            </>
+                          )}
                         </div>
                       </div>
                     );

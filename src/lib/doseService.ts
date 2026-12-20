@@ -468,6 +468,16 @@ export async function joinStoreAndCreateCard(
 // ---------------------------------------------------------------------------
 // QR VERIFICATION & ATOMIC 5+1 TRANSACTIONS (WITH IDEMPOTENCY KEYS)
 // ---------------------------------------------------------------------------
+export function calculateAverageBottleVolumeMl(
+  volumes?: number[],
+  fallback = 30,
+): number {
+  const valid = (volumes ?? []).filter((v) => Number.isFinite(v) && v > 0);
+  if (valid.length === 0) return fallback;
+  const avg = valid.reduce((sum, v) => sum + v, 0) / valid.length;
+  return Math.max(5, Math.min(200, Math.round(avg)));
+}
+
 export async function verifyScannedQrToken(
   rawScannedValue: string,
   expectedStoreId: string,
@@ -507,11 +517,7 @@ export async function verifyScannedQrToken(
     throw new Error('CARD_SUSPENDED');
   }
 
-  const vols = card.loyaltyBottleVolumesMl ?? [];
-  const averageVolumeMl =
-    vols.length > 0
-      ? Math.max(5, Math.min(200, Math.round(vols.reduce((s, v) => s + v, 0) / vols.length)))
-      : 30;
+  const averageVolumeMl = calculateAverageBottleVolumeMl(card.loyaltyBottleVolumesMl, 30);
   const remainingForReward = Math.max(0, store.loyaltyRequiredPurchases - card.eligiblePurchases);
 
   return {
@@ -542,14 +548,17 @@ export async function commitLoyaltyPurchaseAtomic(params: {
   const txRef = doc(db, 'stores', params.storeId, 'transactions', params.idempotencyKey);
   const storeRef = doc(db, 'stores', params.storeId);
   const cardRef = doc(db, 'stores', params.storeId, 'customers', params.customerUid);
+  let failedPath = `stores/${params.storeId}/transactions/${params.idempotencyKey}`;
 
   try {
     return await runTransaction(db, async (transaction) => {
+      failedPath = `stores/${params.storeId}/transactions/${params.idempotencyKey}`;
       const existingTx = await transaction.get(txRef);
       if (existingTx.exists()) {
         throw new Error('DUPLICATE_TRANSACTION');
       }
 
+      failedPath = `stores/${params.storeId}/customers/${params.customerUid}`;
       const [storeSnap, cardSnap] = await Promise.all([
         transaction.get(storeRef),
         transaction.get(cardRef),
@@ -566,10 +575,10 @@ export async function commitLoyaltyPurchaseAtomic(params: {
       // Calculate perfume oil deduction from bottle volume & concentration %
       const safeVol =
         params.volumeMl !== undefined
-          ? Math.max(5, Math.min(200, Math.round(params.volumeMl)))
+          ? Math.max(5, Math.min(200, Math.round(Number(params.volumeMl) || 30)))
           : undefined;
       const safeConcentration =
-        params.concentrationPercent !== undefined
+        params.concentrationPercent !== undefined && Number.isFinite(Number(params.concentrationPercent))
           ? Math.max(1, Math.min(100, Number(params.concentrationPercent)))
           : 100;
       const deductedOilMl =
@@ -577,30 +586,36 @@ export async function commitLoyaltyPurchaseAtomic(params: {
           ? Math.max(1, Math.min(safeVol, Math.round((safeVol * safeConcentration) / 100)))
           : undefined;
       const safeSalePrice =
-        params.salePriceDzd !== undefined && !Number.isNaN(params.salePriceDzd)
+        params.salePriceDzd !== undefined && Number.isFinite(Number(params.salePriceDzd))
           ? Math.max(0, Number(params.salePriceDzd))
           : undefined;
 
       if (params.productId && deductedOilMl !== undefined) {
+        failedPath = `stores/${params.storeId}/products/${params.productId}`;
         const prodRef = doc(db, 'stores', params.storeId, 'products', params.productId);
         const prodSnap = await transaction.get(prodRef);
         if (!prodSnap.exists()) throw new Error('PRODUCT_NOT_FOUND');
         const prod = prodSnap.data() as ProductDoc;
-        if (prod.stockMl < deductedOilMl) throw new Error('INSUFFICIENT_STOCK');
+        const currentStockMl = Math.max(0, Math.round(Number(prod.stockMl) || 0));
+        if (currentStockMl < deductedOilMl) throw new Error('INSUFFICIENT_STOCK');
         transaction.update(prodRef, {
-          stockMl: prod.stockMl - deductedOilMl,
+          stockMl: currentStockMl - deductedOilMl,
           updatedAt: serverTimestamp(),
         });
       }
 
-      const target = store.loyaltyRequiredPurchases || 5;
-      const eligibleBefore = card.eligiblePurchases;
-      const rewardsBefore = card.rewardsAvailable;
+      const target = Math.max(1, Math.round(Number(store.loyaltyRequiredPurchases) || 5));
+      const eligibleBefore = Math.max(0, Math.round(Number(card.eligiblePurchases) || 0));
+      const rewardsBefore = Math.max(0, Math.round(Number(card.rewardsAvailable) || 0));
+      const lifetimeBefore = Math.max(0, Math.round(Number(card.lifetimePurchases) || 0));
 
       let eligibleAfter = eligibleBefore + 1;
       let rewardsAfter = rewardsBefore;
       let rewardUnlocked = false;
-      const nextVolumes = [...(card.loyaltyBottleVolumesMl ?? []), safeVol ?? 30].slice(-5);
+      const normalizedPrevVolumes = (card.loyaltyBottleVolumesMl ?? []).map((v) =>
+        Math.max(5, Math.min(200, Math.round(Number(v) || 30))),
+      );
+      const nextVolumes = [...normalizedPrevVolumes, safeVol ?? 30].slice(-5);
 
       if (eligibleAfter >= target) {
         eligibleAfter = 0;
@@ -608,18 +623,21 @@ export async function commitLoyaltyPurchaseAtomic(params: {
         rewardUnlocked = true;
       }
 
+      failedPath = `stores/${params.storeId}/customers/${params.customerUid}`;
       transaction.update(cardRef, {
         eligiblePurchases: eligibleAfter,
         loyaltyBottleVolumesMl: nextVolumes,
         rewardsAvailable: rewardsAfter,
-        lifetimePurchases: card.lifetimePurchases + 1,
+        lifetimePurchases: lifetimeBefore + 1,
         updatedAt: serverTimestamp(),
       });
 
+      failedPath = `stores/${params.storeId}`;
       transaction.update(storeRef, {
-        totalSalesCount: store.totalSalesCount + 1,
-        totalLoyaltyOpsCount: store.totalLoyaltyOpsCount + 1,
-        totalRewardsIssued: store.totalRewardsIssued + (rewardUnlocked ? 1 : 0),
+        totalSalesCount: Math.max(0, Math.round(Number(store.totalSalesCount) || 0)) + 1,
+        totalLoyaltyOpsCount: Math.max(0, Math.round(Number(store.totalLoyaltyOpsCount) || 0)) + 1,
+        totalRewardsIssued:
+          Math.max(0, Math.round(Number(store.totalRewardsIssued) || 0)) + (rewardUnlocked ? 1 : 0),
         updatedAt: serverTimestamp(),
       });
 
@@ -627,19 +645,19 @@ export async function commitLoyaltyPurchaseAtomic(params: {
         txId: params.idempotencyKey,
         storeId: params.storeId,
         customerUid: params.customerUid,
-        customerName: card.fullName,
-        shortCardId: card.shortCardId,
+        customerName: (card.fullName || 'زبون').trim().slice(0, 80),
+        shortCardId: card.shortCardId.trim().slice(0, 16),
         staffUid: params.staffProfile.uid,
-        staffName: params.staffProfile.fullName,
+        staffName: (params.staffProfile.fullName || 'موظف').trim().slice(0, 80),
         staffRole:
           params.staffProfile.role === 'MERCHANT' || params.staffProfile.role === 'SUPER_ADMIN'
             ? params.staffProfile.role
             : ('EMPLOYEE' as const),
         type: 'PURCHASE' as const,
         ...(params.productId ? { productId: params.productId } : {}),
-        ...(params.productName ? { productName: params.productName.slice(0, 150) } : {}),
+        ...(params.productName ? { productName: params.productName.trim().slice(0, 150) } : {}),
         ...(safeVol !== undefined ? { volumeMl: safeVol } : {}),
-        ...(params.bottleSizeBarcode ? { bottleSizeBarcode: params.bottleSizeBarcode.slice(0, 64) } : {}),
+        ...(params.bottleSizeBarcode ? { bottleSizeBarcode: params.bottleSizeBarcode.trim().slice(0, 64) } : {}),
         ...(safeSalePrice !== undefined ? { salePriceDzd: safeSalePrice } : {}),
         ...(deductedOilMl !== undefined ? { concentrationPercent: safeConcentration, deductedOilMl } : {}),
         isFreeGift: false,
@@ -649,6 +667,7 @@ export async function commitLoyaltyPurchaseAtomic(params: {
         rewardsAfter,
         createdAt: serverTimestamp(),
       };
+      failedPath = `stores/${params.storeId}/transactions/${params.idempotencyKey}`;
       transaction.set(txRef, txData);
 
       return { tx: txData as unknown as LoyaltyTxDoc, rewardUnlocked, deductedOilMl };
@@ -657,7 +676,7 @@ export async function commitLoyaltyPurchaseAtomic(params: {
     if (error instanceof Error && ['DUPLICATE_TRANSACTION', 'INSUFFICIENT_STOCK', 'STORE_INACTIVE', 'CARD_SUSPENDED', 'PRODUCT_NOT_FOUND'].includes(error.message)) {
       throw error;
     }
-    handleFirestoreError(error, OperationType.WRITE, `stores/${params.storeId}/transactions/${params.idempotencyKey}`);
+    handleFirestoreError(error, OperationType.WRITE, failedPath);
   }
 }
 
@@ -694,42 +713,43 @@ export async function commitRewardRedemptionAtomic(params: {
       if (card.status !== 'ACTIVE') throw new Error('CARD_SUSPENDED');
       if (card.rewardsAvailable < 1) throw new Error('NO_REWARD_AVAILABLE');
 
-      const eligibleBefore = card.eligiblePurchases;
-      const rewardsBefore = card.rewardsAvailable;
+      const eligibleBefore = Math.max(0, Math.round(Number(card.eligiblePurchases) || 0));
+      const rewardsBefore = Math.max(0, Math.round(Number(card.rewardsAvailable) || 0));
+      const rewardsRedeemedBefore = Math.max(0, Math.round(Number(card.rewardsRedeemedTotal) || 0));
       const rewardsAfter = rewardsBefore - 1;
 
       transaction.update(cardRef, {
         rewardsAvailable: rewardsAfter,
-        rewardsRedeemedTotal: card.rewardsRedeemedTotal + 1,
+        rewardsRedeemedTotal: rewardsRedeemedBefore + 1,
         loyaltyBottleVolumesMl: [],
         updatedAt: serverTimestamp(),
       });
 
       transaction.update(storeRef, {
-        totalLoyaltyOpsCount: store.totalLoyaltyOpsCount + 1,
-        totalRewardsRedeemed: store.totalRewardsRedeemed + 1,
+        totalLoyaltyOpsCount: Math.max(0, Math.round(Number(store.totalLoyaltyOpsCount) || 0)) + 1,
+        totalRewardsRedeemed: Math.max(0, Math.round(Number(store.totalRewardsRedeemed) || 0)) + 1,
         updatedAt: serverTimestamp(),
       });
 
       const safeVol =
         params.volumeMl !== undefined
-          ? Math.max(5, Math.min(200, Math.round(params.volumeMl)))
+          ? Math.max(5, Math.min(200, Math.round(Number(params.volumeMl) || 30)))
           : undefined;
 
       const txData = {
         txId: params.idempotencyKey,
         storeId: params.storeId,
         customerUid: params.customerUid,
-        customerName: card.fullName,
-        shortCardId: card.shortCardId,
+        customerName: (card.fullName || 'زبون').trim().slice(0, 80),
+        shortCardId: card.shortCardId.trim().slice(0, 16),
         staffUid: params.staffProfile.uid,
-        staffName: params.staffProfile.fullName,
+        staffName: (params.staffProfile.fullName || 'موظف').trim().slice(0, 80),
         staffRole:
           params.staffProfile.role === 'MERCHANT' || params.staffProfile.role === 'SUPER_ADMIN'
             ? params.staffProfile.role
             : ('EMPLOYEE' as const),
         type: 'REWARD_REDEEM' as const,
-        productName: store.loyaltyRewardTitle.slice(0, 150),
+        productName: store.loyaltyRewardTitle.trim().slice(0, 150),
         ...(safeVol !== undefined ? { volumeMl: safeVol } : {}),
         isFreeGift: true,
         eligibleBefore,

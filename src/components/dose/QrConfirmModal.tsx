@@ -235,9 +235,9 @@ export function QrConfirmModal({
               </div>
             </div>
 
-            {/* Staff-ONLY average free bottle volume calculation */}
+            {/* Average free bottle volume calculation (5+1) */}
             <div className="rounded-2xl bg-[#D4AF37]/10 border border-[#D4AF37]/30 p-3.5 text-xs space-y-1">
-              <p className="font-bold text-[#D4AF37]">حساب القارورة المجانية (خاص بالموظف والتاجر فقط)</p>
+              <p className="font-bold text-[#D4AF37]">حساب القارورة الـ {target + 1} المجانية (معدل الأحجام)</p>
               <p className="text-slate-700 dark:text-[#F8F9FA]/90">
                 متوسط حجم القارورات ({payload.card.loyaltyBottleVolumesMl.length || 0} مسجلة):{' '}
                 <strong className="tabular-nums">{payload.averageVolumeMl} ملل</strong>

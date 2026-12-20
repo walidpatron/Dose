@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import { I18N } from '../../lib/i18n';
 import {
+  calculateAverageBottleVolumeMl,
   findStoreByJoinCode,
   getCustomerCard,
   getPrivateCardSecret,
@@ -159,6 +160,9 @@ export function CustomerApp({
   const requiredPurchases = store?.loyaltyRequiredPurchases ?? 5;
   const eligible = card?.eligiblePurchases ?? 0;
   const remaining = Math.max(0, requiredPurchases - eligible);
+  const recordedVolumes = card?.loyaltyBottleVolumesMl ?? [];
+  const averageFreeVolumeMl =
+    recordedVolumes.length > 0 ? calculateAverageBottleVolumeMl(recordedVolumes) : 0;
 
   return (
     <div className="min-h-screen bg-slate-50 dark:bg-[#12141D] text-slate-900 dark:text-[#F8F9FA] pb-24">
@@ -299,15 +303,17 @@ export function CustomerApp({
                     </p>
                   </div>
 
-                  {/* 5+1 Stamps Progress */}
-                  <div className="space-y-2.5 pt-3 border-t border-white/10">
-                    <div className="flex items-center justify-between text-xs">
-                      <span className="text-[#A0A5B8]">المشتريات المؤهلة في الدورة الحالية</span>
-                      <span className="font-bold text-[#D4AF37] tabular-nums">
+                  {/* 5+1 Stamps Progress & Average Free Bottle Size */}
+                  <div className="space-y-3 pt-3 border-t border-white/10">
+                    <div className="flex items-center justify-between gap-2 text-xs">
+                      <span className="text-[#A0A5B8]">
+                        اشترِ {requiredPurchases} قارورات واحصل على الـ {requiredPurchases + 1} مجاناً
+                      </span>
+                      <span className="font-bold text-[#D4AF37] tabular-nums shrink-0">
                         {eligible} / {requiredPurchases}
                       </span>
                     </div>
-                    <div className="grid grid-cols-5 gap-2">
+                    <div className="grid grid-cols-6 gap-1.5">
                       {Array.from({ length: requiredPurchases }).map((_, idx) => {
                         const filled = idx < eligible;
                         return (
@@ -319,15 +325,52 @@ export function CustomerApp({
                                 : 'bg-white/5 border-white/15 text-[#A0A5B8]'
                             }`}
                           >
-                            {filled ? <CheckCircle2 className="w-5 h-5" /> : idx + 1}
+                            {filled ? <CheckCircle2 className="w-4 h-4" /> : idx + 1}
                           </div>
                         );
                       })}
+                      <div
+                        className={`h-11 rounded-xl flex flex-col items-center justify-center border text-[10px] font-bold leading-tight ${
+                          card.rewardsAvailable > 0
+                            ? 'bg-emerald-500 border-emerald-400 text-[#12141D]'
+                            : 'bg-[#D4AF37]/10 border-[#D4AF37]/40 text-[#D4AF37]'
+                        }`}
+                      >
+                        <Gift className="w-3.5 h-3.5" />
+                        <span>{requiredPurchases + 1} مجاناً</span>
+                      </div>
                     </div>
+
+                    {/* Average Bottle Size Calculation */}
+                    <div className="rounded-2xl bg-[#D4AF37]/10 border border-[#D4AF37]/30 p-3.5 space-y-1.5 text-xs">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-bold text-[#D4AF37]">
+                          حجم قارورتك الـ {requiredPurchases + 1} المجانية (معدل الأحجام)
+                        </span>
+                        <span className="font-bold text-[#F8F9FA] text-sm tabular-nums shrink-0">
+                          {recordedVolumes.length > 0 ? `${averageFreeVolumeMl} ملل` : '—'}
+                        </span>
+                      </div>
+                      {recordedVolumes.length > 0 ? (
+                        <p className="text-[11px] text-[#A0A5B8] leading-relaxed">
+                          الأحجام المسجلة ({recordedVolumes.length}):{' '}
+                          <span className="text-[#F8F9FA] font-semibold">
+                            {recordedVolumes.map((v) => `${v} ملل`).join(' · ')}
+                          </span>
+                        </p>
+                      ) : (
+                        <p className="text-[11px] text-[#A0A5B8] leading-relaxed">
+                          عند شراء {requiredPurchases} قارورات يُحتسب معدل أحجامها تلقائياً لتحديد حجم القارورة الـ {requiredPurchases + 1} المجانية.
+                        </p>
+                      )}
+                    </div>
+
                     <p className="text-xs text-[#A0A5B8]">
                       {card.rewardsAvailable > 0
-                        ? `مبروك! لديك ${card.rewardsAvailable} مكافأة مجانية جاهزة للاستبدال داخل المحل.`
-                        : `يتبقى لك ${remaining} مشتريات مؤهلة للحصول على مكافأتك المجانية القادمة.`}
+                        ? `مبروك! لديك ${card.rewardsAvailable} قارورة مجانية جاهزة للاستبدال داخل المحل${
+                            recordedVolumes.length > 0 ? ` بحجم ${averageFreeVolumeMl} ملل.` : '.'
+                          }`
+                        : `يتبقى لك ${remaining} قارورات للحصول على القارورة الـ ${requiredPurchases + 1} مجاناً.`}
                     </p>
                   </div>
                 </div>
@@ -345,20 +388,23 @@ export function CustomerApp({
                           {card.rewardsAvailable}
                         </p>
                         <p className="text-[11px] text-slate-500 dark:text-[#A0A5B8] mt-0.5">
-                          مكافآت متاحة
+                          قارورات مجانية متاحة
                         </p>
                       </div>
                       <div className="rounded-2xl bg-slate-50 dark:bg-[#12141D] p-3.5 text-center">
                         <p className="text-2xl font-bold tabular-nums">
-                          {card.lifetimePurchases}
+                          {recordedVolumes.length > 0 ? `${averageFreeVolumeMl}` : card.lifetimePurchases}
                         </p>
                         <p className="text-[11px] text-slate-500 dark:text-[#A0A5B8] mt-0.5">
-                          إجمالي المشتريات
+                          {recordedVolumes.length > 0 ? 'معدل حجم المجانية (ملل)' : 'إجمالي المشتريات'}
                         </p>
                       </div>
                     </div>
                     <p className="text-xs text-slate-600 dark:text-[#A0A5B8] leading-relaxed">
-                      المكافأة: <strong className="text-slate-900 dark:text-[#F8F9FA]">{store.loyaltyRewardTitle}</strong>
+                      العرض: <strong className="text-slate-900 dark:text-[#F8F9FA]">اشترِ {requiredPurchases} واحصل على {requiredPurchases + 1} مجاناً</strong> ({store.loyaltyRewardTitle})
+                    </p>
+                    <p className="text-[11px] text-slate-500 dark:text-[#A0A5B8] leading-relaxed">
+                      إجمالي القارورات المشتراة: <strong className="tabular-nums">{card.lifetimePurchases}</strong>
                     </p>
                     {store.loyaltyTerms && (
                       <p className="text-[11px] text-slate-500 dark:text-[#A0A5B8] leading-relaxed">

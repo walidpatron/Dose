@@ -39,37 +39,46 @@ service cloud.firestore {
     function storeDoc(storeId) {
       return get(/databases/$(database)/documents/stores/$(storeId));
     }
-    function storeExists(storeId) {
-      return exists(/databases/$(database)/documents/stores/$(storeId));
-    }
-    function userDoc(uid) {
-      return get(/databases/$(database)/documents/users/$(uid));
-    }
     function userIsActive(uid) {
-      return exists(/databases/$(database)/documents/users/$(uid))
-        && userDoc(uid).data.accountStatus == 'ACTIVE';
+      return get(/databases/$(database)/documents/users/$(uid)) != null
+        && get(/databases/$(database)/documents/users/$(uid)).data.accountStatus == 'ACTIVE';
+    }
+    function employeeIsActive(storeId, uid) {
+      return get(/databases/$(database)/documents/stores/$(storeId)/employees/$(uid)) != null
+        && get(/databases/$(database)/documents/stores/$(storeId)/employees/$(uid)).data.status == 'ACTIVE';
     }
 
     function isStoreOwner(storeId) {
       return isSignedIn()
-        && storeExists(storeId)
+        && storeDoc(storeId) != null
         && storeDoc(storeId).data.ownerUid == request.auth.uid;
     }
     function isActiveStoreMerchant(storeId) {
-      return isStoreOwner(storeId)
+      return isSignedIn()
+        && storeDoc(storeId) != null
+        && storeDoc(storeId).data.ownerUid == request.auth.uid
         && storeDoc(storeId).data.status == 'ACTIVE'
         && userIsActive(request.auth.uid);
     }
     function isActiveStoreEmployee(storeId) {
       return isSignedIn()
-        && storeExists(storeId)
+        && storeDoc(storeId) != null
         && storeDoc(storeId).data.status == 'ACTIVE'
-        && exists(/databases/$(database)/documents/stores/$(storeId)/employees/$(request.auth.uid))
-        && get(/databases/$(database)/documents/stores/$(storeId)/employees/$(request.auth.uid)).data.status == 'ACTIVE'
+        && employeeIsActive(storeId, request.auth.uid)
         && userIsActive(request.auth.uid);
     }
     function isActiveStoreStaff(storeId) {
-      return isActiveStoreMerchant(storeId) || isActiveStoreEmployee(storeId);
+      return isSignedIn()
+        && storeDoc(storeId) != null
+        && storeDoc(storeId).data.status == 'ACTIVE'
+        && (storeDoc(storeId).data.ownerUid == request.auth.uid || employeeIsActive(storeId, request.auth.uid))
+        && userIsActive(request.auth.uid);
+    }
+    function isActiveStoreStaffWithData(storeId, stData) {
+      return isSignedIn()
+        && stData.status == 'ACTIVE'
+        && (stData.ownerUid == request.auth.uid || employeeIsActive(storeId, request.auth.uid))
+        && userIsActive(request.auth.uid);
     }
 
     // -------------------------------------------------------------------------
@@ -400,7 +409,6 @@ service cloud.firestore {
         && incoming().customerUid == request.auth.uid
         && incoming().status == 'ACTIVE'
         && incoming().createdAt == request.time
-        && storeExists(incoming().storeId)
         && storeDoc(incoming().storeId).data.status == 'ACTIVE'
         && existsAfter(/databases/$(database)/documents/stores/$(incoming().storeId)/customers/$(request.auth.uid));
 
@@ -498,7 +506,10 @@ service cloud.firestore {
           // Super Admin approves/rejects/suspends/reactivates stores
           (isSuperAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'rejectionReason', 'updatedAt'])) ||
           // Active Merchant updates store branding, contact info, and 5+1 loyalty configuration
-          (isActiveStoreMerchant(storeId)
+          (isSignedIn()
+            && existing().ownerUid == request.auth.uid
+            && existing().status == 'ACTIVE'
+            && userIsActive(request.auth.uid)
             && incoming().status == existing().status
             && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'ownerName', 'logoUrl', 'phone', 'whatsapp', 'email', 'address', 'workingHours', 'loyaltyRequiredPurchases', 'loyaltyRewardTitle', 'loyaltyTerms', 'updatedAt'])) ||
           // Customer joining store increments totalCustomersCount by 1 atomically
@@ -507,7 +518,7 @@ service cloud.firestore {
             && incoming().totalCustomersCount == existing().totalCustomersCount + 1
             && incoming().diff(existing()).affectedKeys().hasOnly(['totalCustomersCount', 'updatedAt'])) ||
           // Active store staff recording a sale / loyalty op / reward atomically (monotonic non-decreasing counters)
-          (isActiveStoreStaff(storeId)
+          (isActiveStoreStaffWithData(storeId, existing())
             && incoming().totalSalesCount >= existing().totalSalesCount
             && incoming().totalLoyaltyOpsCount >= existing().totalLoyaltyOpsCount
             && incoming().totalRewardsIssued >= existing().totalRewardsIssued
@@ -567,7 +578,6 @@ service cloud.firestore {
 
         allow create: if isValidId(storeId) && isValidId(customerUid)
           && isOwner(customerUid)
-          && storeExists(storeId)
           && storeDoc(storeId).data.status == 'ACTIVE'
           && isValidCustomerCard(incoming())
           && incoming().customerUid == customerUid
@@ -684,8 +694,8 @@ service cloud.firestore {
         allow get: if isValidId(storeId) && isValidId(txId) && isSignedIn() && (
           isSuperAdmin() ||
           isActiveStoreMerchant(storeId) ||
-          (isActiveStoreEmployee(storeId) && existing().staffUid == request.auth.uid) ||
-          existing().customerUid == request.auth.uid
+          (isActiveStoreEmployee(storeId) && (resource == null || existing().staffUid == request.auth.uid)) ||
+          (resource != null && existing().customerUid == request.auth.uid)
         );
         allow list: if isValidId(storeId) && isSignedIn() && (
           isSuperAdmin() ||
