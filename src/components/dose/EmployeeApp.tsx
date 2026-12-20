@@ -38,7 +38,6 @@ interface EmployeeAppProps {
   onChangeTheme: (theme: AppTheme) => void;
   onProfileUpdated: (next: Partial<UserProfile>) => void;
   onSignOut: () => void;
-  onOpenDevTools: () => void;
 }
 
 type EmployeeTab = 'SCAN' | 'STOCK' | 'LOG' | 'SETTINGS';
@@ -51,7 +50,6 @@ export function EmployeeApp({
   onChangeTheme,
   onProfileUpdated,
   onSignOut,
-  onOpenDevTools,
 }: EmployeeAppProps) {
   const t = I18N[lang];
   const [tab, setTab] = useState<EmployeeTab>('SCAN');
@@ -299,7 +297,6 @@ export function EmployeeApp({
             onChangeTheme={onChangeTheme}
             onProfileUpdated={onProfileUpdated}
             onSignOut={onSignOut}
-            onOpenDevTools={onOpenDevTools}
           />
         )}
       </main>

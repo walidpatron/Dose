@@ -252,8 +252,8 @@ export function SettingsView({
         </div>
       )}
 
-      {/* Optional developer tools link (hidden for Merchant accounts) */}
-      {onOpenDevTools && profile.role !== 'MERCHANT' && (
+      {/* Optional developer tools link (Super Admin only) */}
+      {onOpenDevTools && profile.role === 'SUPER_ADMIN' && (
         <button
           type="button"
           onClick={onOpenDevTools}

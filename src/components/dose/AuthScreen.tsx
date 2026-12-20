@@ -4,7 +4,6 @@ import {
   BadgeCheck,
   Briefcase,
   Check,
-  Code2,
   Copy,
   KeyRound,
   Moon,
@@ -36,7 +35,6 @@ interface AuthScreenProps {
   onChangeTheme: (theme: AppTheme) => void;
   onAuthenticated: () => Promise<void>;
   onSignOut: () => void;
-  onOpenDevTools: () => void;
 }
 
 type RoleTab = 'CUSTOMER' | 'MERCHANT' | 'EMPLOYEE';
@@ -51,7 +49,6 @@ export function AuthScreen({
   onChangeTheme,
   onAuthenticated,
   onSignOut,
-  onOpenDevTools,
 }: AuthScreenProps) {
   const t = I18N[lang];
   const [roleTab, setRoleTab] = useState<RoleTab>('CUSTOMER');
@@ -822,16 +819,8 @@ export function AuthScreen({
                 </div>
               )}
 
-              <div className="pt-3 border-t border-slate-200 dark:border-white/10 flex items-center justify-between text-[11px] text-slate-500 dark:text-[#A0A5B8]">
+              <div className="pt-3 border-t border-slate-200 dark:border-white/10 text-center text-[11px] text-slate-500 dark:text-[#A0A5B8]">
                 <span>دعم خاص بـ Super Admin عبر Google</span>
-                <button
-                  type="button"
-                  onClick={onOpenDevTools}
-                  className="inline-flex items-center gap-1 hover:text-[#D4AF37] cursor-pointer"
-                >
-                  <Code2 className="w-3.5 h-3.5" />
-                  <span>كود Flutter &amp; المحاكي</span>
-                </button>
               </div>
             </div>
           </div>

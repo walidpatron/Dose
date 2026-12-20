@@ -1,9 +1,11 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   BarChart3,
   Check,
   Copy,
   Droplets,
+  ImagePlus,
+  Loader2,
   Plus,
   QrCode,
   RotateCcw,
@@ -12,8 +14,10 @@ import {
   ShieldAlert,
   Tag,
   Trash2,
+  Upload,
   UserPlus,
   Users,
+  X,
 } from 'lucide-react';
 import { I18N } from '../../lib/i18n';
 import {
@@ -152,7 +156,10 @@ export function MerchantApp({
   const [offerDesc, setOfferDesc] = useState('');
   const [offerPrice, setOfferPrice] = useState('');
   const [offerNotes, setOfferNotes] = useState('');
-  const [offerImage, setOfferImage] = useState('/src/assets/images/perfume_royal_oud_1796070276703.jpg');
+  const [offerImage, setOfferImage] = useState('');
+  const [uploadingOfferImage, setUploadingOfferImage] = useState(false);
+  const [publishingOffer, setPublishingOffer] = useState(false);
+  const offerFileInputRef = useRef<HTMLInputElement | null>(null);
 
   // Store & Loyalty settings form
   const [stName, setStName] = useState('');
@@ -486,23 +493,93 @@ export function MerchantApp({
     }
   };
 
+  const compressImageToDataUrl = (file: File): Promise<string> =>
+    new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onerror = () => reject(new Error('تعذّرت قراءة ملف الصورة.'));
+      reader.onload = () => {
+        const img = new Image();
+        img.onerror = () => reject(new Error('الملف المختار ليس صورة صالحة.'));
+        img.onload = () => {
+          const attempts = [
+            { maxDim: 720, quality: 0.78 },
+            { maxDim: 560, quality: 0.66 },
+            { maxDim: 420, quality: 0.54 },
+            { maxDim: 320, quality: 0.45 },
+          ];
+          const canvas = document.createElement('canvas');
+          const ctx = canvas.getContext('2d');
+          if (!ctx) {
+            reject(new Error('تعذّرت معالجة الصورة في هذا المتصفح.'));
+            return;
+          }
+          for (const attempt of attempts) {
+            const scale = Math.min(1, attempt.maxDim / Math.max(img.width, img.height));
+            const width = Math.max(1, Math.round(img.width * scale));
+            const height = Math.max(1, Math.round(img.height * scale));
+            canvas.width = width;
+            canvas.height = height;
+            ctx.fillStyle = '#FFFFFF';
+            ctx.fillRect(0, 0, width, height);
+            ctx.drawImage(img, 0, 0, width, height);
+            const dataUrl = canvas.toDataURL('image/jpeg', attempt.quality);
+            if (dataUrl.length <= 240000) {
+              resolve(dataUrl);
+              return;
+            }
+          }
+          reject(new Error('حجم الصورة كبير جداً حتى بعد الضغط. يرجى اختيار صورة أخرى.'));
+        };
+        img.src = String(reader.result ?? '');
+      };
+      reader.readAsDataURL(file);
+    });
+
+  const handleOfferImageSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    if (!file.type.startsWith('image/')) {
+      setFeedback('يرجى اختيار ملف صورة صالح (JPG, PNG, WebP).');
+      return;
+    }
+    setUploadingOfferImage(true);
+    try {
+      const compressed = await compressImageToDataUrl(file);
+      setOfferImage(compressed);
+      setFeedback('تم تحميل صورة المنتج وتجهيزها للنشر.');
+    } catch (err) {
+      setFeedback(err instanceof Error ? err.message : 'تعذّر رفع صورة المنتج.');
+    } finally {
+      setUploadingOfferImage(false);
+    }
+  };
+
   const handleCreateOffer = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!storeId || !offerTitle.trim()) return;
-    await createStoreOffer({
-      storeId,
-      title: offerTitle,
-      description: offerDesc,
-      scentNotes: offerNotes,
-      priceDzd: Number(offerPrice) || 0,
-      imageUrl: offerImage,
-    });
-    setOfferTitle('');
-    setOfferDesc('');
-    setOfferPrice('');
-    setOfferNotes('');
-    setFeedback('تم نشر العرض اليومي.');
-    await loadAll();
+    if (!storeId || !offerTitle.trim() || publishingOffer) return;
+    setPublishingOffer(true);
+    try {
+      await createStoreOffer({
+        storeId,
+        title: offerTitle,
+        description: offerDesc,
+        scentNotes: offerNotes,
+        priceDzd: Number(offerPrice) || 0,
+        imageUrl: offerImage,
+      });
+      setOfferTitle('');
+      setOfferDesc('');
+      setOfferPrice('');
+      setOfferNotes('');
+      setOfferImage('');
+      setFeedback('تم نشر العرض اليومي.');
+      await loadAll();
+    } catch (err) {
+      setFeedback(err instanceof Error ? err.message : 'تعذّر نشر العرض.');
+    } finally {
+      setPublishingOffer(false);
+    }
   };
 
   const handleSaveStoreSettings = async (e: React.FormEvent) => {
@@ -1414,17 +1491,78 @@ export function MerchantApp({
                       value={offerNotes}
                       onChange={(e) => setOfferNotes(e.target.value)}
                       placeholder="النوتات العطرية"
-                      className="min-h-[44px] rounded-xl bg-slate-50 dark:bg-[#12141D] border border-slate-200 dark:border-white/15 px-3 text-sm"
+                      className="min-h-[44px] rounded-xl bg-slate-50 dark:bg-[#12141D] border border-slate-200 dark:border-white/15 px-3 text-sm sm:col-span-2"
                     />
+                  </div>
+
+                  {/* Product Image Upload */}
+                  <div className="rounded-2xl bg-slate-50 dark:bg-[#12141D] border border-dashed border-[#D4AF37]/40 p-4 space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 text-xs font-bold text-slate-700 dark:text-[#F8F9FA]">
+                        <ImagePlus className="w-4 h-4 text-[#D4AF37]" />
+                        <span>صورة المنتج</span>
+                      </div>
+                      <input
+                        ref={offerFileInputRef}
+                        type="file"
+                        accept="image/*"
+                        onChange={(e) => void handleOfferImageSelected(e)}
+                        className="hidden"
+                      />
+                      <button
+                        type="button"
+                        disabled={uploadingOfferImage}
+                        onClick={() => offerFileInputRef.current?.click()}
+                        className="min-h-[38px] px-4 rounded-xl bg-[#D4AF37]/15 border border-[#D4AF37]/40 text-[#D4AF37] text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+                      >
+                        {uploadingOfferImage ? (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        ) : (
+                          <Upload className="w-3.5 h-3.5" />
+                        )}
+                        <span>
+                          {uploadingOfferImage
+                            ? 'جاري تجهيز الصورة...'
+                            : offerImage
+                              ? 'تغيير الصورة'
+                              : 'رفع صورة من الجهاز'}
+                        </span>
+                      </button>
+                    </div>
+
+                    {offerImage ? (
+                      <div className="relative rounded-xl overflow-hidden border border-slate-200 dark:border-white/10 max-w-xs">
+                        <img
+                          src={offerImage}
+                          alt="معاينة صورة العرض"
+                          referrerPolicy="no-referrer"
+                          className="aspect-[4/3] w-full object-cover"
+                        />
+                        <button
+                          type="button"
+                          aria-label="إزالة الصورة"
+                          onClick={() => setOfferImage('')}
+                          className="absolute top-2 left-2 min-w-[30px] min-h-[30px] rounded-full bg-black/70 text-white flex items-center justify-center cursor-pointer hover:bg-rose-600"
+                        >
+                          <X className="w-4 h-4" />
+                        </button>
+                      </div>
+                    ) : (
+                      <p className="text-[11px] text-slate-500 dark:text-[#A0A5B8]">
+                        يمكنك رفع صورة مباشرة من الهاتف أو الكاميرا (تُضغط تلقائياً)، أو إدخال رابط صورة بالأسفل.
+                      </p>
+                    )}
+
                     <input
                       type="text"
                       dir="ltr"
-                      value={offerImage}
+                      value={offerImage.startsWith('data:') ? '' : offerImage}
                       onChange={(e) => setOfferImage(e.target.value)}
-                      placeholder="رابط صورة المنتج"
-                      className="min-h-[44px] rounded-xl bg-slate-50 dark:bg-[#12141D] border border-slate-200 dark:border-white/15 px-3 text-sm"
+                      placeholder="أو الصق رابط صورة خارجي (اختياري)"
+                      className="w-full min-h-[40px] rounded-xl bg-white dark:bg-[#191C28] border border-slate-200 dark:border-white/15 px-3 text-xs"
                     />
                   </div>
+
                   <textarea
                     value={offerDesc}
                     onChange={(e) => setOfferDesc(e.target.value)}
@@ -1434,9 +1572,11 @@ export function MerchantApp({
                   />
                   <button
                     type="submit"
-                    className="min-h-[44px] px-5 rounded-xl bg-[#D4AF37] text-[#12141D] text-sm font-bold cursor-pointer"
+                    disabled={uploadingOfferImage || publishingOffer}
+                    className="min-h-[44px] px-5 rounded-xl bg-[#D4AF37] text-[#12141D] text-sm font-bold inline-flex items-center gap-2 cursor-pointer disabled:opacity-60"
                   >
-                    نشر العرض
+                    {publishingOffer && <Loader2 className="w-4 h-4 animate-spin" />}
+                    <span>{publishingOffer ? 'جاري النشر...' : 'نشر العرض'}</span>
                   </button>
                 </form>
 

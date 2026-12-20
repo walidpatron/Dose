@@ -151,7 +151,7 @@ export default function App() {
     setProfile((prev) => (prev ? { ...prev, ...next } : prev));
   };
 
-  if (showDevTools) {
+  if (showDevTools && profile?.role === 'SUPER_ADMIN') {
     return (
       <ErrorBoundary>
         <Suspense
@@ -188,7 +188,6 @@ export default function App() {
           onChangeTheme={handleChangeTheme}
           onAuthenticated={() => hydrateUserProfile(auth.currentUser)}
           onSignOut={handleSignOut}
-          onOpenDevTools={() => setShowDevTools(true)}
         />
       ) : profile.role === 'SUPER_ADMIN' ? (
         <SuperAdminApp
@@ -220,7 +219,6 @@ export default function App() {
           onChangeTheme={handleChangeTheme}
           onProfileUpdated={handleProfileUpdated}
           onSignOut={handleSignOut}
-          onOpenDevTools={() => setShowDevTools(true)}
         />
       ) : (
         <CustomerApp
@@ -231,7 +229,6 @@ export default function App() {
           onChangeTheme={handleChangeTheme}
           onProfileUpdated={handleProfileUpdated}
           onSignOut={handleSignOut}
-          onOpenDevTools={() => setShowDevTools(true)}
         />
       )}
       <OfflineIndicator />

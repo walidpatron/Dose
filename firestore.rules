@@ -252,7 +252,7 @@ service cloud.firestore {
         && isStr(data.description, 0, 400)
         && isOptStr(data, 'scentNotes', 200)
         && data.priceDzd is number && data.priceDzd >= 0
-        && isOptStr(data, 'imageUrl', 500)
+        && isOptStr(data, 'imageUrl', 250000)
         && data.isActive is bool
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;

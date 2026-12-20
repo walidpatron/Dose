@@ -1269,6 +1269,10 @@ export async function createStoreOffer(params: {
   imageUrl?: string;
 }) {
   const id = sanitizeFirestoreId(`offer_${Date.now()}`);
+  const trimmedImage = params.imageUrl?.trim();
+  if (trimmedImage && trimmedImage.length > 250000) {
+    throw new Error('حجم الصورة كبير جداً. يرجى اختيار صورة أصغر.');
+  }
   try {
     await setDoc(doc(db, 'stores', params.storeId, 'offers', id), {
       id,
@@ -1277,7 +1281,7 @@ export async function createStoreOffer(params: {
       description: params.description.trim().slice(0, 400),
       ...(params.scentNotes?.trim() ? { scentNotes: params.scentNotes.trim().slice(0, 200) } : {}),
       priceDzd: Math.max(0, Number(params.priceDzd)),
-      ...(params.imageUrl?.trim() ? { imageUrl: params.imageUrl.trim().slice(0, 500) } : {}),
+      ...(trimmedImage ? { imageUrl: trimmedImage } : {}),
       isActive: true,
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),

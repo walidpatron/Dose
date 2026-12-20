@@ -43,7 +43,6 @@ interface CustomerAppProps {
   onChangeTheme: (theme: AppTheme) => void;
   onProfileUpdated: (next: Partial<UserProfile>) => void;
   onSignOut: () => void;
-  onOpenDevTools: () => void;
 }
 
 type CustomerTab = 'CARD' | 'OFFERS' | 'HISTORY' | 'SETTINGS';
@@ -56,7 +55,6 @@ export function CustomerApp({
   onChangeTheme,
   onProfileUpdated,
   onSignOut,
-  onOpenDevTools,
 }: CustomerAppProps) {
   const t = I18N[lang];
   const [tab, setTab] = useState<CustomerTab>('CARD');
@@ -270,7 +268,6 @@ export function CustomerApp({
                 onChangeTheme={onChangeTheme}
                 onProfileUpdated={onProfileUpdated}
                 onSignOut={onSignOut}
-                onOpenDevTools={onOpenDevTools}
               />
             </div>
           </div>
@@ -531,7 +528,6 @@ export function CustomerApp({
                 onChangeTheme={onChangeTheme}
                 onProfileUpdated={onProfileUpdated}
                 onSignOut={onSignOut}
-                onOpenDevTools={onOpenDevTools}
               />
             )}
           </>
