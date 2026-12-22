@@ -258,6 +258,21 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidNotification(data) {
+      return data.keys().hasAll(['id', 'storeId', 'audience', 'type', 'title', 'body', 'createdByUid', 'createdAt'])
+        && data.keys().hasOnly(['id', 'storeId', 'audience', 'type', 'title', 'body', 'relatedId', 'stockMl', 'createdByUid', 'createdAt'])
+        && isValidId(data.id)
+        && isValidId(data.storeId)
+        && data.audience in ['CUSTOMER', 'STAFF']
+        && data.type in ['NEW_OFFER', 'LOW_STOCK']
+        && isStr(data.title, 1, 120)
+        && isStr(data.body, 1, 300)
+        && isOptStr(data, 'relatedId', 128)
+        && (!('stockMl' in data) || (data.stockMl is int && data.stockMl >= 0))
+        && isValidId(data.createdByUid)
+        && data.createdAt is timestamp;
+    }
+
     function isValidTransaction(data) {
       return data.keys().hasAll(['txId', 'storeId', 'customerUid', 'customerName', 'shortCardId', 'staffUid', 'staffName', 'staffRole', 'type', 'isFreeGift', 'eligibleBefore', 'eligibleAfter', 'rewardsBefore', 'rewardsAfter', 'createdAt'])
         && data.keys().hasOnly(['txId', 'storeId', 'customerUid', 'customerName', 'shortCardId', 'staffUid', 'staffName', 'staffRole', 'type', 'productId', 'productName', 'volumeMl', 'bottleSizeBarcode', 'salePriceDzd', 'concentrationPercent', 'deductedOilMl', 'isFreeGift', 'eligibleBefore', 'eligibleAfter', 'rewardsBefore', 'rewardsAfter', 'reversedTxId', 'reversalReason', 'createdAt'])
@@ -729,6 +744,27 @@ service cloud.firestore {
           && incoming().storeId == storeId
           && incoming().createdAt == request.time;
         allow update, delete: if false;
+      }
+
+      // 7i. Store Notifications (Customers: NEW_OFFER, Staff: LOW_STOCK)
+      match /notifications/{notifId} {
+        allow get, list: if isValidId(storeId) && isSignedIn() && (
+          isSuperAdmin() ||
+          isActiveStoreStaff(storeId) ||
+          (resource.data.audience == 'CUSTOMER' && exists(/databases/$(database)/documents/stores/$(storeId)/customers/$(request.auth.uid)))
+        );
+        allow create: if isValidId(storeId) && isValidId(notifId)
+          && isValidNotification(incoming())
+          && incoming().id == notifId
+          && incoming().storeId == storeId
+          && incoming().createdByUid == request.auth.uid
+          && incoming().createdAt == request.time
+          && (
+            (incoming().type == 'NEW_OFFER' && incoming().audience == 'CUSTOMER' && isActiveStoreMerchant(storeId)) ||
+            (incoming().type == 'LOW_STOCK' && incoming().audience == 'STAFF' && isActiveStoreStaff(storeId))
+          );
+        allow update: if false;
+        allow delete: if isValidId(storeId) && isValidId(notifId) && (isActiveStoreMerchant(storeId) || isSuperAdmin());
       }
     }
 

@@ -34,6 +34,7 @@ import type {
 } from '../../types/dose';
 import { QrCodeDisplay } from '../qr/QrCodeDisplay';
 import { PWAInstallButton } from '../pwa/PWAInstallButton';
+import { NotificationsBell } from './NotificationsBell';
 import { SettingsView } from './SettingsView';
 
 interface CustomerAppProps {
@@ -179,7 +180,17 @@ export function CustomerApp({
               </p>
             </div>
           </div>
-          <PWAInstallButton compact label={t.installApp} />
+          <div className="flex items-center gap-2 shrink-0">
+            {store && (
+              <NotificationsBell
+                storeId={store.storeId}
+                userUid={profile.uid}
+                audience="CUSTOMER"
+                onSelectNotification={() => setTab('OFFERS')}
+              />
+            )}
+            <PWAInstallButton compact label={t.installApp} />
+          </div>
         </div>
       </header>
 

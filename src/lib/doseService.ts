@@ -13,6 +13,7 @@ import {
   getDoc,
   getDocs,
   limit,
+  onSnapshot,
   orderBy,
   query,
   runTransaction,
@@ -43,6 +44,8 @@ import type {
   EmployeeDoc,
   EmployeeInviteDoc,
   LoyaltyTxDoc,
+  NotificationAudience,
+  NotificationDoc,
   OfferDoc,
   PlatformSettingsDoc,
   PrivateCardSecretDoc,
@@ -598,10 +601,35 @@ export async function commitLoyaltyPurchaseAtomic(params: {
         const prod = prodSnap.data() as ProductDoc;
         const currentStockMl = Math.max(0, Math.round(Number(prod.stockMl) || 0));
         if (currentStockMl < deductedOilMl) throw new Error('INSUFFICIENT_STOCK');
+        const nextStockMl = currentStockMl - deductedOilMl;
+        const alertThreshold = Math.max(0, Math.round(Number(prod.minStockAlertMl) || 0));
         transaction.update(prodRef, {
-          stockMl: currentStockMl - deductedOilMl,
+          stockMl: nextStockMl,
           updatedAt: serverTimestamp(),
         });
+        if (nextStockMl <= alertThreshold) {
+          const notifId = sanitizeFirestoreId(`ntf_ls_${Date.now()}_${prod.id.slice(-6)}`);
+          const notifRef = doc(db, 'stores', params.storeId, 'notifications', notifId);
+          failedPath = `stores/${params.storeId}/notifications/${notifId}`;
+          transaction.set(notifRef, {
+            id: notifId,
+            storeId: params.storeId,
+            audience: 'STAFF',
+            type: 'LOW_STOCK',
+            title: (nextStockMl === 0
+              ? `نفاد المخزون: ${prod.name}`
+              : `تنبيه نقص المخزون: ${prod.name}`
+            ).slice(0, 120),
+            body: (nextStockMl === 0
+              ? `نفدت كمية "${prod.name}" بالكامل (0 ملل). يرجى إعادة التوريد.`
+              : `المتبقي من "${prod.name}" هو ${nextStockMl} ملل (حد التنبيه: ${alertThreshold} ملل).`
+            ).slice(0, 300),
+            relatedId: prod.id,
+            stockMl: nextStockMl,
+            createdByUid: params.staffProfile.uid,
+            createdAt: serverTimestamp(),
+          });
+        }
       }
 
       const target = Math.max(1, Math.round(Number(store.loyaltyRequiredPurchases) || 5));
@@ -1105,6 +1133,26 @@ export async function createProductWithPricing(params: {
     });
   }
 
+  const alertMl = Math.max(0, Math.floor(params.minStockAlertMl));
+  if (stockMl <= alertMl && auth.currentUser?.uid) {
+    const notifId = sanitizeFirestoreId(`ntf_ls_${Date.now()}_${productId.slice(-6)}`);
+    batch.set(doc(db, 'stores', params.storeId, 'notifications', notifId), {
+      id: notifId,
+      storeId: params.storeId,
+      audience: 'STAFF',
+      type: 'LOW_STOCK',
+      title: (stockMl === 0
+        ? `نفاد المخزون: ${params.name.trim()}`
+        : `تنبيه نقص المخزون: ${params.name.trim()}`
+      ).slice(0, 120),
+      body: `المتبقي من "${params.name.trim()}" هو ${stockMl} ملل (حد التنبيه: ${alertMl} ملل).`.slice(0, 300),
+      relatedId: productId,
+      stockMl,
+      createdByUid: auth.currentUser.uid,
+      createdAt: serverTimestamp(),
+    });
+  }
+
   try {
     await batch.commit();
   } catch (error) {
@@ -1137,6 +1185,31 @@ export async function updateProductStockAndLogRestock(params: {
       costPerMlDzd: Math.max(0, params.costPricePerMlDzd),
       totalCostDzd: Math.max(0, delta * params.costPricePerMlDzd),
       supplierName: (params.supplierName?.trim() || 'تعزيز المخزون').slice(0, 120),
+      createdAt: serverTimestamp(),
+    });
+  } else if (
+    safeMl < params.product.stockMl &&
+    safeMl <= Math.max(0, Math.floor(params.product.minStockAlertMl)) &&
+    auth.currentUser?.uid
+  ) {
+    const alertMl = Math.max(0, Math.floor(params.product.minStockAlertMl));
+    const notifId = sanitizeFirestoreId(`ntf_ls_${Date.now()}_${params.product.id.slice(-6)}`);
+    batch.set(doc(db, 'stores', params.storeId, 'notifications', notifId), {
+      id: notifId,
+      storeId: params.storeId,
+      audience: 'STAFF',
+      type: 'LOW_STOCK',
+      title: (safeMl === 0
+        ? `نفاد المخزون: ${params.product.name}`
+        : `تنبيه نقص المخزون: ${params.product.name}`
+      ).slice(0, 120),
+      body: (safeMl === 0
+        ? `نفدت كمية "${params.product.name}" بالكامل (0 ملل). يرجى إعادة التوريد.`
+        : `المتبقي من "${params.product.name}" هو ${safeMl} ملل (حد التنبيه: ${alertMl} ملل).`
+      ).slice(0, 300),
+      relatedId: params.product.id,
+      stockMl: safeMl,
+      createdByUid: auth.currentUser.uid,
       createdAt: serverTimestamp(),
     });
   }
@@ -1273,22 +1346,70 @@ export async function createStoreOffer(params: {
   if (trimmedImage && trimmedImage.length > 250000) {
     throw new Error('حجم الصورة كبير جداً. يرجى اختيار صورة أصغر.');
   }
-  try {
-    await setDoc(doc(db, 'stores', params.storeId, 'offers', id), {
-      id,
+  const cleanTitle = params.title.trim().slice(0, 120);
+  const cleanDesc = params.description.trim().slice(0, 400);
+  const cleanNotes = params.scentNotes?.trim().slice(0, 200);
+  const cleanPrice = Math.max(0, Number(params.priceDzd));
+
+  const batch = writeBatch(db);
+  batch.set(doc(db, 'stores', params.storeId, 'offers', id), {
+    id,
+    storeId: params.storeId,
+    title: cleanTitle,
+    description: cleanDesc,
+    ...(cleanNotes ? { scentNotes: cleanNotes } : {}),
+    priceDzd: cleanPrice,
+    ...(trimmedImage ? { imageUrl: trimmedImage } : {}),
+    isActive: true,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  });
+
+  if (auth.currentUser?.uid) {
+    const notifId = sanitizeFirestoreId(`ntf_of_${Date.now()}`);
+    const bodyDetail = cleanNotes || cleanDesc || 'تصفّح العرض الجديد الآن داخل التطبيق.';
+    batch.set(doc(db, 'stores', params.storeId, 'notifications', notifId), {
+      id: notifId,
       storeId: params.storeId,
-      title: params.title.trim().slice(0, 120),
-      description: params.description.trim().slice(0, 400),
-      ...(params.scentNotes?.trim() ? { scentNotes: params.scentNotes.trim().slice(0, 200) } : {}),
-      priceDzd: Math.max(0, Number(params.priceDzd)),
-      ...(trimmedImage ? { imageUrl: trimmedImage } : {}),
-      isActive: true,
+      audience: 'CUSTOMER',
+      type: 'NEW_OFFER',
+      title: `عرض جديد: ${cleanTitle}`.slice(0, 120),
+      body: `${cleanPrice.toLocaleString('en-US')} د.ج — ${bodyDetail}`.slice(0, 300),
+      relatedId: id,
+      createdByUid: auth.currentUser.uid,
       createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
     });
+  }
+
+  try {
+    await batch.commit();
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, `stores/${params.storeId}/offers/${id}`);
   }
+}
+
+export function subscribeStoreNotifications(
+  storeId: string,
+  audience: NotificationAudience,
+  onUpdate: (items: NotificationDoc[]) => void,
+): () => void {
+  const q = query(
+    collection(db, 'stores', storeId, 'notifications'),
+    where('audience', '==', audience),
+    limit(30),
+  );
+  return onSnapshot(
+    q,
+    (snap) => {
+      const items = snap.docs
+        .map((d) => d.data() as NotificationDoc)
+        .sort((a, b) => (b.createdAt?.toMillis() ?? 0) - (a.createdAt?.toMillis() ?? 0));
+      onUpdate(items);
+    },
+    () => {
+      // Non-fatal: ignore transient permission/offline listener errors
+    },
+  );
 }
 
 export async function toggleStoreOffer(storeId: string, offerId: string, isActive: boolean) {

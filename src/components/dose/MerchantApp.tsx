@@ -68,6 +68,7 @@ import type {
 } from '../../types/dose';
 import { CameraQrScanner } from '../qr/CameraQrScanner';
 import { PWAInstallButton } from '../pwa/PWAInstallButton';
+import { NotificationsBell } from './NotificationsBell';
 import { PosSalePanel } from './PosSalePanel';
 import { QrConfirmModal } from './QrConfirmModal';
 import { SettingsView } from './SettingsView';
@@ -667,6 +668,14 @@ export function MerchantApp({
                 {copiedLink ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
                 <span>{copiedLink ? 'تم النسخ' : `رمز: ${store.joinCode}`}</span>
               </button>
+            )}
+            {store && (
+              <NotificationsBell
+                storeId={store.storeId}
+                userUid={profile.uid}
+                audience="STAFF"
+                onSelectNotification={() => setTab('STOCK')}
+              />
             )}
             <PWAInstallButton compact label={t.installApp} />
           </div>

@@ -161,6 +161,22 @@ export interface OfferDoc {
   updatedAt?: Timestamp;
 }
 
+export type NotificationAudience = 'CUSTOMER' | 'STAFF';
+export type NotificationType = 'NEW_OFFER' | 'LOW_STOCK';
+
+export interface NotificationDoc {
+  id: string;
+  storeId: string;
+  audience: NotificationAudience;
+  type: NotificationType;
+  title: string;
+  body: string;
+  relatedId?: string;
+  stockMl?: number;
+  createdByUid: string;
+  createdAt?: Timestamp;
+}
+
 export interface LoyaltyTxDoc {
   txId: string;
   storeId: string;

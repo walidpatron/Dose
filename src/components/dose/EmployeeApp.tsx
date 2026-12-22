@@ -26,6 +26,7 @@ import type {
   VerifiedQrPayload,
 } from '../../types/dose';
 import { PWAInstallButton } from '../pwa/PWAInstallButton';
+import { NotificationsBell } from './NotificationsBell';
 import { PosSalePanel } from './PosSalePanel';
 import { QrConfirmModal } from './QrConfirmModal';
 import { SettingsView } from './SettingsView';
@@ -152,7 +153,15 @@ export function EmployeeApp({
               </p>
             </div>
           </div>
-          <PWAInstallButton compact label={t.installApp} />
+          <div className="flex items-center gap-2 shrink-0">
+            <NotificationsBell
+              storeId={profile.storeId}
+              userUid={profile.uid}
+              audience="STAFF"
+              onSelectNotification={() => setTab('STOCK')}
+            />
+            <PWAInstallButton compact label={t.installApp} />
+          </div>
         </div>
       </header>
 
