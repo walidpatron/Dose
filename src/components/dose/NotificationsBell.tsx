@@ -5,6 +5,7 @@ import {
   BellRing,
   CheckCheck,
   MapPin,
+  ShoppingBag,
   Tag,
   X,
 } from 'lucide-react';
@@ -191,13 +192,17 @@ export function NotificationsBell({
                 ? 'bg-rose-500/20 text-rose-400'
                 : toast.type === 'GEOFENCE_MARKETING'
                   ? 'bg-emerald-500/20 text-emerald-400'
-                  : 'bg-[#D4AF37]/20 text-[#D4AF37]'
+                  : toast.type === 'NEW_ORDER' || toast.type === 'ORDER_STATUS'
+                    ? 'bg-sky-500/20 text-sky-400'
+                    : 'bg-[#D4AF37]/20 text-[#D4AF37]'
             }`}
           >
             {toast.type === 'LOW_STOCK' ? (
               <AlertTriangle className="w-4 h-4" />
             ) : toast.type === 'GEOFENCE_MARKETING' ? (
               <MapPin className="w-4 h-4" />
+            ) : toast.type === 'NEW_ORDER' || toast.type === 'ORDER_STATUS' ? (
+              <ShoppingBag className="w-4 h-4" />
             ) : (
               <Tag className="w-4 h-4" />
             )}
@@ -239,7 +244,7 @@ export function NotificationsBell({
               <div className="flex items-center gap-2">
                 <Bell className="w-5 h-5 text-[#D4AF37]" />
                 <h2 className="text-sm font-bold">
-                  {audience === 'CUSTOMER' ? 'إشعارات العروض الجديدة' : 'تنبيهات نقص المخزون'}
+                  {audience === 'CUSTOMER' ? 'إشعارات العروض والطلبات' : 'تنبيهات الطلبات والمخزون'}
                 </h2>
               </div>
               <div className="flex items-center gap-1.5">
@@ -321,13 +326,17 @@ export function NotificationsBell({
                             ? 'bg-rose-500/15 text-rose-500'
                             : n.type === 'GEOFENCE_MARKETING'
                               ? 'bg-emerald-500/15 text-emerald-500'
-                              : 'bg-[#D4AF37]/15 text-[#D4AF37]'
+                              : n.type === 'NEW_ORDER' || n.type === 'ORDER_STATUS'
+                                ? 'bg-sky-500/15 text-sky-500'
+                                : 'bg-[#D4AF37]/15 text-[#D4AF37]'
                         }`}
                       >
                         {n.type === 'LOW_STOCK' ? (
                           <AlertTriangle className="w-4 h-4" />
                         ) : n.type === 'GEOFENCE_MARKETING' ? (
                           <MapPin className="w-4 h-4" />
+                        ) : n.type === 'NEW_ORDER' || n.type === 'ORDER_STATUS' ? (
+                          <ShoppingBag className="w-4 h-4" />
                         ) : (
                           <Tag className="w-4 h-4" />
                         )}

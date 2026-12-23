@@ -6,6 +6,7 @@ import {
   QrCode,
   Settings,
   ShieldAlert,
+  ShoppingBag,
 } from 'lucide-react';
 import { I18N } from '../../lib/i18n';
 import {
@@ -13,6 +14,7 @@ import {
   listStoreBottleSizes,
   listStoreProducts,
   listStoreTransactions,
+  subscribeStoreOfferOrders,
   verifyScannedQrToken,
 } from '../../lib/doseService';
 import type {
@@ -20,6 +22,7 @@ import type {
   AppTheme,
   BottleSizeDoc,
   LoyaltyTxDoc,
+  OfferOrderDoc,
   ProductDoc,
   StoreDoc,
   UserProfile,
@@ -27,6 +30,7 @@ import type {
 } from '../../types/dose';
 import { PWAInstallButton } from '../pwa/PWAInstallButton';
 import { NotificationsBell } from './NotificationsBell';
+import { OfferOrdersPanel } from './OfferOrdersPanel';
 import { PosSalePanel } from './PosSalePanel';
 import { QrConfirmModal } from './QrConfirmModal';
 import { SettingsView } from './SettingsView';
@@ -41,7 +45,7 @@ interface EmployeeAppProps {
   onSignOut: () => void;
 }
 
-type EmployeeTab = 'SCAN' | 'STOCK' | 'LOG' | 'SETTINGS';
+type EmployeeTab = 'SCAN' | 'ORDERS' | 'STOCK' | 'LOG' | 'SETTINGS';
 
 export function EmployeeApp({
   profile,
@@ -57,6 +61,7 @@ export function EmployeeApp({
   const [store, setStore] = useState<StoreDoc | null>(null);
   const [products, setProducts] = useState<ProductDoc[]>([]);
   const [bottleSizes, setBottleSizes] = useState<BottleSizeDoc[]>([]);
+  const [offerOrders, setOfferOrders] = useState<OfferOrderDoc[]>([]);
   const [myLogs, setMyLogs] = useState<LoyaltyTxDoc[]>([]);
   const [pendingSaleDraft, setPendingSaleDraft] = useState<{
     productId: string;
@@ -87,6 +92,13 @@ export function EmployeeApp({
   useEffect(() => {
     void loadStoreData();
   }, [loadStoreData]);
+
+  useEffect(() => {
+    if (!profile.storeId) return;
+    return subscribeStoreOfferOrders(profile.storeId, setOfferOrders);
+  }, [profile.storeId]);
+
+  const pendingOrdersCount = offerOrders.filter((o) => o.status === 'PENDING').length;
 
   const handleQrScanned = async (
     raw: string,
@@ -158,7 +170,9 @@ export function EmployeeApp({
               storeId={profile.storeId}
               userUid={profile.uid}
               audience="STAFF"
-              onSelectNotification={() => setTab('STOCK')}
+              onSelectNotification={(n) =>
+                setTab(n.type === 'NEW_ORDER' ? 'ORDERS' : 'STOCK')
+              }
             />
             <PWAInstallButton compact label={t.installApp} />
           </div>
@@ -222,6 +236,15 @@ export function EmployeeApp({
               )}
             </div>
           </div>
+        )}
+
+        {tab === 'ORDERS' && (
+          <OfferOrdersPanel
+            storeId={profile.storeId}
+            orders={offerOrders}
+            staffProfile={profile}
+            onFeedback={(msg) => setFeedback({ type: 'ok', text: msg })}
+          />
         )}
 
         {tab === 'STOCK' && (
@@ -332,14 +355,20 @@ export function EmployeeApp({
         aria-label="التنقل السفلي للموظف"
         className="fixed bottom-0 left-0 right-0 z-40 bg-white/95 dark:bg-[#191C28]/95 backdrop-blur-md border-t border-slate-200 dark:border-white/10 pb-safe"
       >
-        <div className="max-w-lg mx-auto grid grid-cols-4 h-16">
+        <div className="max-w-lg mx-auto grid grid-cols-5 h-16">
           {(
             [
               { id: 'SCAN', label: 'المسح', icon: QrCode },
+              { id: 'ORDERS', label: 'الطلبات', icon: ShoppingBag, badge: pendingOrdersCount },
               { id: 'STOCK', label: t.inventory, icon: Droplets },
               { id: 'LOG', label: t.history, icon: History },
               { id: 'SETTINGS', label: t.settings, icon: Settings },
-            ] as const
+            ] as ReadonlyArray<{
+              id: EmployeeTab;
+              label: string;
+              icon: typeof QrCode;
+              badge?: number;
+            }>
           ).map((item) => {
             const Icon = item.icon;
             const active = tab === item.id;
@@ -348,11 +377,18 @@ export function EmployeeApp({
                 key={item.id}
                 type="button"
                 onClick={() => setTab(item.id)}
-                className={`flex flex-col items-center justify-center gap-1 min-h-[44px] cursor-pointer ${
+                className={`relative flex flex-col items-center justify-center gap-1 min-h-[44px] cursor-pointer ${
                   active ? 'text-[#D4AF37]' : 'text-slate-500 dark:text-[#A0A5B8]'
                 }`}
               >
-                <Icon className="w-5 h-5" />
+                <span className="relative">
+                  <Icon className="w-5 h-5" />
+                  {item.badge && item.badge > 0 ? (
+                    <span className="absolute -top-1.5 -left-2 min-w-[16px] h-[16px] px-1 rounded-full bg-rose-600 text-white text-[9px] font-bold flex items-center justify-center tabular-nums">
+                      {item.badge > 9 ? '9+' : item.badge}
+                    </span>
+                  ) : null}
+                </span>
                 <span className="text-[10px] font-bold">{item.label}</span>
               </button>
             );

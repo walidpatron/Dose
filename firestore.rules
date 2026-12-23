@@ -267,13 +267,35 @@ service cloud.firestore {
         && isValidId(data.id)
         && isValidId(data.storeId)
         && data.audience in ['CUSTOMER', 'STAFF']
-        && data.type in ['NEW_OFFER', 'LOW_STOCK', 'GEOFENCE_MARKETING']
+        && data.type in ['NEW_OFFER', 'LOW_STOCK', 'GEOFENCE_MARKETING', 'NEW_ORDER', 'ORDER_STATUS']
         && isStr(data.title, 1, 120)
         && isStr(data.body, 1, 300)
         && isOptStr(data, 'relatedId', 128)
         && (!('stockMl' in data) || (data.stockMl is int && data.stockMl >= 0))
         && isValidId(data.createdByUid)
         && data.createdAt is timestamp;
+    }
+
+    function isValidOfferOrder(data) {
+      return data.keys().hasAll(['orderId', 'storeId', 'offerId', 'offerTitle', 'unitPriceDzd', 'quantity', 'totalPriceDzd', 'customerUid', 'customerName', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['orderId', 'storeId', 'offerId', 'offerTitle', 'unitPriceDzd', 'quantity', 'totalPriceDzd', 'customerUid', 'customerName', 'customerPhone', 'shortCardId', 'note', 'status', 'handledByUid', 'handledByName', 'createdAt', 'updatedAt'])
+        && isValidId(data.orderId)
+        && isValidId(data.storeId)
+        && isValidId(data.offerId)
+        && isStr(data.offerTitle, 1, 120)
+        && data.unitPriceDzd is number && data.unitPriceDzd >= 0
+        && data.quantity is int && data.quantity >= 1 && data.quantity <= 20
+        && data.totalPriceDzd is number && data.totalPriceDzd >= 0
+        && isValidId(data.customerUid)
+        && isStr(data.customerName, 1, 80)
+        && isOptStr(data, 'customerPhone', 30)
+        && isOptStr(data, 'shortCardId', 16)
+        && isOptStr(data, 'note', 300)
+        && data.status in ['PENDING', 'CONFIRMED', 'READY', 'COMPLETED', 'CANCELLED']
+        && isOptStr(data, 'handledByUid', 128)
+        && isOptStr(data, 'handledByName', 80)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
     }
 
     function isValidGeofenceSettings(data) {
@@ -731,7 +753,7 @@ service cloud.firestore {
           );
         }
 
-        // 7b-2. Customer Personal Alerts (e.g. GEOFENCE_MARKETING — strictly isolated per customer)
+        // 7b-2. Customer Personal Alerts (GEOFENCE_MARKETING & ORDER_STATUS — strictly isolated per customer)
         match /alerts/{alertId} {
           allow get, list: if isValidId(storeId) && isValidId(customerUid) && isSignedIn() && (
             isOwner(customerUid) || isActiveStoreMerchant(storeId) || isSuperAdmin()
@@ -741,15 +763,17 @@ service cloud.firestore {
             && incoming().id == alertId
             && incoming().storeId == storeId
             && incoming().audience == 'CUSTOMER'
-            && incoming().type == 'GEOFENCE_MARKETING'
             && incoming().createdByUid == request.auth.uid
             && incoming().createdAt == request.time
             && (
-              isActiveStoreMerchant(storeId) ||
-              isSuperAdmin() ||
-              (isOwner(customerUid)
-                && existsAfter(/databases/$(database)/documents/stores/$(storeId)/geofence_state/$(customerUid))
-                && getAfter(/databases/$(database)/documents/stores/$(storeId)/geofence_state/$(customerUid)).data.lastSentAt == request.time)
+              (incoming().type == 'ORDER_STATUS' && (isActiveStoreStaff(storeId) || isSuperAdmin())) ||
+              (incoming().type == 'GEOFENCE_MARKETING' && (
+                isActiveStoreMerchant(storeId) ||
+                isSuperAdmin() ||
+                (isOwner(customerUid)
+                  && existsAfter(/databases/$(database)/documents/stores/$(storeId)/geofence_state/$(customerUid))
+                  && getAfter(/databases/$(database)/documents/stores/$(storeId)/geofence_state/$(customerUid)).data.lastSentAt == request.time)
+              ))
             );
           allow update: if false;
           allow delete: if isValidId(storeId) && isValidId(customerUid) && isValidId(alertId) && (
@@ -889,10 +913,54 @@ service cloud.firestore {
           && incoming().createdAt == request.time
           && (
             (incoming().type == 'NEW_OFFER' && incoming().audience == 'CUSTOMER' && isActiveStoreMerchant(storeId)) ||
-            (incoming().type == 'LOW_STOCK' && incoming().audience == 'STAFF' && isActiveStoreStaff(storeId))
+            (incoming().type == 'LOW_STOCK' && incoming().audience == 'STAFF' && isActiveStoreStaff(storeId)) ||
+            (incoming().type == 'NEW_ORDER' && incoming().audience == 'STAFF' && exists(/databases/$(database)/documents/stores/$(storeId)/customers/$(request.auth.uid)))
           );
         allow update: if false;
         allow delete: if isValidId(storeId) && isValidId(notifId) && (isActiveStoreMerchant(storeId) || isSuperAdmin());
+      }
+
+      // 7m. Customer Offer Orders (price validated against active offer doc)
+      match /offer_orders/{orderId} {
+        allow get, list: if isValidId(storeId) && isSignedIn() && (
+          isSuperAdmin() ||
+          isActiveStoreStaff(storeId) ||
+          resource.data.customerUid == request.auth.uid
+        );
+        allow create: if isValidId(storeId) && isValidId(orderId)
+          && isSignedIn()
+          && exists(/databases/$(database)/documents/stores/$(storeId)/customers/$(request.auth.uid))
+          && isValidOfferOrder(incoming())
+          && incoming().orderId == orderId
+          && incoming().storeId == storeId
+          && incoming().customerUid == request.auth.uid
+          && incoming().status == 'PENDING'
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && get(/databases/$(database)/documents/stores/$(storeId)/offers/$(incoming().offerId)) != null
+          && get(/databases/$(database)/documents/stores/$(storeId)/offers/$(incoming().offerId)).data.isActive == true
+          && incoming().unitPriceDzd == get(/databases/$(database)/documents/stores/$(storeId)/offers/$(incoming().offerId)).data.priceDzd
+          && incoming().totalPriceDzd == get(/databases/$(database)/documents/stores/$(storeId)/offers/$(incoming().offerId)).data.priceDzd * incoming().quantity;
+        allow update: if isValidId(storeId) && isValidId(orderId)
+          && isValidOfferOrder(incoming())
+          && incoming().orderId == existing().orderId
+          && incoming().storeId == existing().storeId
+          && incoming().offerId == existing().offerId
+          && incoming().unitPriceDzd == existing().unitPriceDzd
+          && incoming().quantity == existing().quantity
+          && incoming().totalPriceDzd == existing().totalPriceDzd
+          && incoming().customerUid == existing().customerUid
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            ((isActiveStoreStaff(storeId) || isSuperAdmin())
+              && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'handledByUid', 'handledByName', 'updatedAt'])) ||
+            (isOwner(existing().customerUid)
+              && existing().status == 'PENDING'
+              && incoming().status == 'CANCELLED'
+              && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']))
+          );
+        allow delete: if isValidId(storeId) && isValidId(orderId) && (isActiveStoreMerchant(storeId) || isSuperAdmin());
       }
 
       // 7j. Store Geofencing Settings (readable by joined customers/staff, writable by merchant)

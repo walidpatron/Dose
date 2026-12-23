@@ -3,16 +3,25 @@ import {
   Award,
   Calendar,
   CheckCircle2,
+  Clock,
   CreditCard,
   Gift,
   History,
+  Loader2,
+  Minus,
+  Plus,
   Settings,
+  ShoppingBag,
   Store,
   Tag,
+  X,
+  XCircle,
 } from 'lucide-react';
 import { I18N } from '../../lib/i18n';
 import {
   calculateAverageBottleVolumeMl,
+  cancelOfferOrderByCustomer,
+  createOfferOrder,
   findStoreByJoinCode,
   getCustomerCard,
   getPrivateCardSecret,
@@ -21,6 +30,7 @@ import {
   listActiveStores,
   listStoreOffers,
   listStoreTransactions,
+  subscribeStoreOfferOrders,
 } from '../../lib/doseService';
 import type {
   AppLang,
@@ -28,6 +38,7 @@ import type {
   CustomerCardDoc,
   LoyaltyTxDoc,
   OfferDoc,
+  OfferOrderDoc,
   PrivateCardSecretDoc,
   StoreDoc,
   UserProfile,
@@ -36,6 +47,7 @@ import { QrCodeDisplay } from '../qr/QrCodeDisplay';
 import { PWAInstallButton } from '../pwa/PWAInstallButton';
 import { CustomerGeofenceCard } from './CustomerGeofenceCard';
 import { NotificationsBell } from './NotificationsBell';
+import { ORDER_STATUS_META } from './OfferOrdersPanel';
 import { SettingsView } from './SettingsView';
 
 interface CustomerAppProps {
@@ -65,6 +77,15 @@ export function CustomerApp({
   const [card, setCard] = useState<CustomerCardDoc | null>(null);
   const [secret, setSecret] = useState<PrivateCardSecretDoc | null>(null);
   const [offers, setOffers] = useState<OfferDoc[]>([]);
+  const [offersView, setOffersView] = useState<'BROWSE' | 'MY_ORDERS'>('BROWSE');
+  const [myOrders, setMyOrders] = useState<OfferOrderDoc[]>([]);
+  const [orderModalOffer, setOrderModalOffer] = useState<OfferDoc | null>(null);
+  const [orderQty, setOrderQty] = useState(1);
+  const [orderPhone, setOrderPhone] = useState(profile.phoneNumber ?? '');
+  const [orderNote, setOrderNote] = useState('');
+  const [submittingOrder, setSubmittingOrder] = useState(false);
+  const [cancellingOrderId, setCancellingOrderId] = useState<string | null>(null);
+  const [orderFeedback, setOrderFeedback] = useState<string | null>(null);
   const [transactions, setTransactions] = useState<LoyaltyTxDoc[]>([]);
   const [availableStores, setAvailableStores] = useState<StoreDoc[]>([]);
   const [joinCodeInput, setJoinCodeInput] = useState('');
@@ -122,6 +143,59 @@ export function CustomerApp({
   useEffect(() => {
     void loadData();
   }, [loadData]);
+
+  useEffect(() => {
+    if (!store?.storeId) return;
+    return subscribeStoreOfferOrders(store.storeId, setMyOrders, profile.uid);
+  }, [store?.storeId, profile.uid]);
+
+  const openOrderModal = (offer: OfferDoc) => {
+    setOrderModalOffer(offer);
+    setOrderQty(1);
+    setOrderPhone(profile.phoneNumber ?? '');
+    setOrderNote('');
+    setOrderFeedback(null);
+  };
+
+  const handleSubmitOrder = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!store || !orderModalOffer || submittingOrder) return;
+    setSubmittingOrder(true);
+    setOrderFeedback(null);
+    try {
+      await createOfferOrder({
+        storeId: store.storeId,
+        offer: orderModalOffer,
+        quantity: orderQty,
+        customerProfile: profile,
+        customerPhone: orderPhone,
+        shortCardId: card?.shortCardId,
+        note: orderNote,
+      });
+      setOrderModalOffer(null);
+      setOffersView('MY_ORDERS');
+      setOrderFeedback(
+        `تم إرسال طلبك على "${orderModalOffer.title}" بنجاح! سيصلك إشعار فور تأكيد المحل.`,
+      );
+    } catch (err) {
+      setOrderFeedback(err instanceof Error ? err.message : 'تعذّر إرسال الطلب حالياً.');
+    } finally {
+      setSubmittingOrder(false);
+    }
+  };
+
+  const handleCancelOrder = async (orderId: string) => {
+    if (!store) return;
+    setCancellingOrderId(orderId);
+    try {
+      await cancelOfferOrderByCustomer(store.storeId, orderId);
+      setOrderFeedback('تم إلغاء الطلب.');
+    } catch {
+      setOrderFeedback('تعذّر إلغاء الطلب.');
+    } finally {
+      setCancellingOrderId(null);
+    }
+  };
 
   const handleJoinStore = async (storeId: string) => {
     setJoining(true);
@@ -187,7 +261,11 @@ export function CustomerApp({
                 storeId={store.storeId}
                 userUid={profile.uid}
                 audience="CUSTOMER"
-                onSelectNotification={() => setTab('OFFERS')}
+                onSelectNotification={(n) => {
+                  setTab('OFFERS');
+                  if (n.type === 'ORDER_STATUS') setOffersView('MY_ORDERS');
+                  else setOffersView('BROWSE');
+                }}
               />
             )}
             <PWAInstallButton compact label={t.installApp} />
@@ -450,8 +528,117 @@ export function CustomerApp({
 
             {tab === 'OFFERS' && (
               <div className="space-y-4">
-                <h2 className="text-lg font-bold">{t.offers} — {store.name}</h2>
-                {offers.length === 0 ? (
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h2 className="text-lg font-bold">{t.offers} — {store.name}</h2>
+                </div>
+
+                {/* Browse Offers / My Orders Switcher */}
+                <div className="grid grid-cols-2 gap-1.5 p-1.5 rounded-2xl bg-slate-200/70 dark:bg-[#191C28] border border-slate-200 dark:border-white/10 max-w-md">
+                  <button
+                    type="button"
+                    onClick={() => setOffersView('BROWSE')}
+                    className={`min-h-[38px] rounded-xl text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer ${
+                      offersView === 'BROWSE'
+                        ? 'bg-[#D4AF37] text-[#12141D]'
+                        : 'text-slate-600 dark:text-[#A0A5B8]'
+                    }`}
+                  >
+                    <Tag className="w-4 h-4" />
+                    <span>العروض ({offers.length})</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setOffersView('MY_ORDERS')}
+                    className={`min-h-[38px] rounded-xl text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer ${
+                      offersView === 'MY_ORDERS'
+                        ? 'bg-[#D4AF37] text-[#12141D]'
+                        : 'text-slate-600 dark:text-[#A0A5B8]'
+                    }`}
+                  >
+                    <ShoppingBag className="w-4 h-4" />
+                    <span>طلباتي ({myOrders.length})</span>
+                  </button>
+                </div>
+
+                {orderFeedback && (
+                  <div className="rounded-2xl bg-[#D4AF37]/15 border border-[#D4AF37]/40 px-4 py-3 text-xs font-bold flex items-center justify-between gap-2">
+                    <span>{orderFeedback}</span>
+                    <button
+                      type="button"
+                      onClick={() => setOrderFeedback(null)}
+                      className="text-slate-500 cursor-pointer"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  </div>
+                )}
+
+                {offersView === 'MY_ORDERS' ? (
+                  myOrders.length === 0 ? (
+                    <div className="rounded-3xl bg-white dark:bg-[#191C28] border border-slate-200 dark:border-white/10 p-10 text-center text-xs text-slate-500 dark:text-[#A0A5B8] space-y-2">
+                      <ShoppingBag className="w-8 h-8 mx-auto opacity-30" />
+                      <p>لم تقدّم أي طلب على العروض بعد.</p>
+                    </div>
+                  ) : (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      {myOrders.map((ord) => {
+                        const meta = ORDER_STATUS_META[ord.status];
+                        const dateStr = ord.createdAt?.toDate
+                          ? ord.createdAt.toDate().toLocaleString('ar-DZ', {
+                              day: '2-digit',
+                              month: '2-digit',
+                              year: 'numeric',
+                              hour: '2-digit',
+                              minute: '2-digit',
+                            })
+                          : '';
+                        return (
+                          <div
+                            key={ord.orderId}
+                            className="rounded-2xl bg-white dark:bg-[#191C28] border border-slate-200 dark:border-white/10 p-4 space-y-2.5"
+                          >
+                            <div className="flex items-start justify-between gap-2">
+                              <p className="text-sm font-bold leading-snug">{ord.offerTitle}</p>
+                              <span className={`shrink-0 px-2.5 py-1 rounded-lg text-[10px] font-bold ${meta.badgeClass}`}>
+                                {meta.label}
+                              </span>
+                            </div>
+                            <div className="flex items-center justify-between text-xs text-slate-600 dark:text-[#A0A5B8]">
+                              <span className="tabular-nums">الكمية: <strong>{ord.quantity}</strong></span>
+                              <span className="font-bold text-[#D4AF37] tabular-nums">
+                                {ord.totalPriceDzd.toLocaleString('en-US')} د.ج
+                              </span>
+                            </div>
+                            {ord.note && (
+                              <p className="text-[11px] bg-slate-50 dark:bg-[#12141D] rounded-lg px-2.5 py-1.5 text-slate-600 dark:text-[#A0A5B8]">
+                                {ord.note}
+                              </p>
+                            )}
+                            <div className="flex items-center justify-between gap-2 pt-1.5 border-t border-slate-100 dark:border-white/5 text-[10px] text-slate-400">
+                              {dateStr && (
+                                <span className="inline-flex items-center gap-1 tabular-nums">
+                                  <Clock className="w-3 h-3" />
+                                  {dateStr}
+                                </span>
+                              )}
+                              {ord.status === 'PENDING' && (
+                                <button
+                                  type="button"
+                                  disabled={cancellingOrderId === ord.orderId}
+                                  onClick={() => void handleCancelOrder(ord.orderId)}
+                                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-rose-500/10 text-rose-500 font-bold text-[11px] cursor-pointer disabled:opacity-60"
+                                >
+                                  <XCircle className="w-3.5 h-3.5" />
+                                  <span>إلغاء الطلب</span>
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )
+                ) : offers.length === 0 ? (
                   <div className="rounded-3xl bg-white dark:bg-[#191C28] border border-slate-200 dark:border-white/10 p-10 text-center text-xs text-slate-500 dark:text-[#A0A5B8]">
                     لا توجد عروض نشطة حالياً من هذا المحل.
                   </div>
@@ -490,16 +677,26 @@ export function CustomerApp({
                                 {offer.description}
                               </p>
                             </div>
-                            <div className="flex items-center justify-between gap-2 pt-1 border-t border-slate-100 dark:border-white/5">
-                              <p className="text-sm font-bold text-[#D4AF37] tabular-nums">
-                                {offer.priceDzd.toLocaleString('en-US')} د.ج
-                              </p>
-                              {publishDate && (
-                                <p className="inline-flex items-center gap-1 text-[11px] text-slate-500 dark:text-[#A0A5B8] tabular-nums">
-                                  <Calendar className="w-3.5 h-3.5 text-[#D4AF37]/80 shrink-0" />
-                                  <span>{publishDate}</span>
+                            <div className="space-y-2.5 pt-2 border-t border-slate-100 dark:border-white/5">
+                              <div className="flex items-center justify-between gap-2">
+                                <p className="text-sm font-bold text-[#D4AF37] tabular-nums">
+                                  {offer.priceDzd.toLocaleString('en-US')} د.ج
                                 </p>
-                              )}
+                                {publishDate && (
+                                  <p className="inline-flex items-center gap-1 text-[11px] text-slate-500 dark:text-[#A0A5B8] tabular-nums">
+                                    <Calendar className="w-3.5 h-3.5 text-[#D4AF37]/80 shrink-0" />
+                                    <span>{publishDate}</span>
+                                  </p>
+                                )}
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() => openOrderModal(offer)}
+                                className="w-full min-h-[40px] rounded-xl bg-[#D4AF37] text-[#12141D] text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer hover:brightness-105 transition-all"
+                              >
+                                <ShoppingBag className="w-4 h-4" />
+                                <span>تقديم طلب على هذا العرض</span>
+                              </button>
                             </div>
                           </div>
                         </article>
@@ -585,6 +782,116 @@ export function CustomerApp({
           </>
         )}
       </main>
+
+      {/* Offer Order Submission Modal */}
+      {orderModalOffer && (
+        <div
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/65 backdrop-blur-sm p-3 sm:p-4"
+          onClick={() => setOrderModalOffer(null)}
+        >
+          <form
+            onSubmit={(e) => void handleSubmitOrder(e)}
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-md rounded-3xl bg-white dark:bg-[#191C28] border border-[#D4AF37]/40 p-5 space-y-4 shadow-2xl"
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-center gap-3 min-w-0">
+                {orderModalOffer.imageUrl && (
+                  <img
+                    src={orderModalOffer.imageUrl}
+                    alt={orderModalOffer.title}
+                    className="w-14 h-14 rounded-2xl object-cover shrink-0 border border-slate-200 dark:border-white/10"
+                  />
+                )}
+                <div className="min-w-0">
+                  <p className="text-[11px] font-bold text-[#D4AF37]">تقديم طلب على العرض</p>
+                  <h3 className="text-sm font-bold truncate">{orderModalOffer.title}</h3>
+                  <p className="text-xs text-slate-500 dark:text-[#A0A5B8] tabular-nums">
+                    {orderModalOffer.priceDzd.toLocaleString('en-US')} د.ج / قطعة
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                aria-label="إغلاق"
+                onClick={() => setOrderModalOffer(null)}
+                className="min-w-[34px] min-h-[34px] rounded-xl flex items-center justify-center hover:bg-slate-100 dark:hover:bg-white/10 cursor-pointer shrink-0"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {/* Quantity stepper */}
+            <div className="rounded-2xl bg-slate-50 dark:bg-[#12141D] p-3 flex items-center justify-between gap-3">
+              <span className="text-xs font-bold">الكمية المطلوبة</span>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setOrderQty((q) => Math.max(1, q - 1))}
+                  className="w-9 h-9 rounded-xl bg-white dark:bg-[#191C28] border border-slate-200 dark:border-white/15 flex items-center justify-center cursor-pointer"
+                >
+                  <Minus className="w-4 h-4" />
+                </button>
+                <span className="w-8 text-center text-sm font-bold tabular-nums">{orderQty}</span>
+                <button
+                  type="button"
+                  onClick={() => setOrderQty((q) => Math.min(20, q + 1))}
+                  className="w-9 h-9 rounded-xl bg-white dark:bg-[#191C28] border border-slate-200 dark:border-white/15 flex items-center justify-center cursor-pointer"
+                >
+                  <Plus className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+
+            <div className="space-y-2.5">
+              <label className="block space-y-1 text-xs">
+                <span className="font-semibold text-slate-600 dark:text-[#A0A5B8]">
+                  رقم الهاتف للتواصل (اختياري)
+                </span>
+                <input
+                  type="tel"
+                  dir="ltr"
+                  maxLength={30}
+                  value={orderPhone}
+                  onChange={(e) => setOrderPhone(e.target.value)}
+                  placeholder="05 / 06 / 07 ..."
+                  className="w-full min-h-[42px] rounded-xl bg-slate-50 dark:bg-[#12141D] border border-slate-200 dark:border-white/15 px-3 text-sm"
+                />
+              </label>
+
+              <label className="block space-y-1 text-xs">
+                <span className="font-semibold text-slate-600 dark:text-[#A0A5B8]">
+                  ملاحظة للمحل (اختياري — مثلاً وقت الاستلام)
+                </span>
+                <textarea
+                  rows={2}
+                  maxLength={300}
+                  value={orderNote}
+                  onChange={(e) => setOrderNote(e.target.value)}
+                  placeholder="أكتب أي تفاصيل إضافية..."
+                  className="w-full rounded-xl bg-slate-50 dark:bg-[#12141D] border border-slate-200 dark:border-white/15 p-3 text-xs"
+                />
+              </label>
+            </div>
+
+            <div className="flex items-center justify-between text-sm pt-2 border-t border-slate-100 dark:border-white/10">
+              <span className="text-slate-500 dark:text-[#A0A5B8] font-semibold">المجموع التقديري</span>
+              <span className="font-bold text-[#D4AF37] text-base tabular-nums">
+                {(orderModalOffer.priceDzd * orderQty).toLocaleString('en-US')} د.ج
+              </span>
+            </div>
+
+            <button
+              type="submit"
+              disabled={submittingOrder}
+              className="w-full min-h-[44px] rounded-xl bg-[#D4AF37] text-[#12141D] text-sm font-bold inline-flex items-center justify-center gap-2 cursor-pointer disabled:opacity-60"
+            >
+              {submittingOrder ? <Loader2 className="w-4 h-4 animate-spin" /> : <ShoppingBag className="w-4 h-4" />}
+              <span>{submittingOrder ? 'جاري إرسال الطلب...' : 'تأكيد إرسال الطلب'}</span>
+            </button>
+          </form>
+        </div>
+      )}
 
       {/* Native-like Mobile Bottom Tab Bar */}
       {store && card && secret && (

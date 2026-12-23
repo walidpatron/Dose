@@ -14,6 +14,7 @@ import {
   Save,
   Settings,
   ShieldAlert,
+  ShoppingBag,
   Tag,
   Trash2,
   Upload,
@@ -43,6 +44,7 @@ import {
   reverseTransactionAtomic,
   revokeEmployeeInvite,
   seedDefaultBottleSizes,
+  subscribeStoreOfferOrders,
   toggleStoreOffer,
   updateCustomerCardStatus,
   updateEmployeeRecord,
@@ -60,6 +62,7 @@ import type {
   EmployeeInviteDoc,
   LoyaltyTxDoc,
   OfferDoc,
+  OfferOrderDoc,
   ProductDoc,
   ProductPricingDoc,
   PurchaseLogDoc,
@@ -71,6 +74,7 @@ import { CameraQrScanner } from '../qr/CameraQrScanner';
 import { PWAInstallButton } from '../pwa/PWAInstallButton';
 import { GeofencingSettingsView } from './GeofencingSettingsView';
 import { NotificationsBell } from './NotificationsBell';
+import { OfferOrdersPanel } from './OfferOrdersPanel';
 import { PosSalePanel } from './PosSalePanel';
 import { QrConfirmModal } from './QrConfirmModal';
 import { SettingsView } from './SettingsView';
@@ -100,6 +104,8 @@ export function MerchantApp({
   const t = I18N[lang];
   const [tab, setTab] = useState<MerchantTab>('DASH');
   const [settingsSection, setSettingsSection] = useState<'STORE' | 'GEOFENCE'>('STORE');
+  const [offersSection, setOffersSection] = useState<'MANAGE' | 'ORDERS'>('MANAGE');
+  const [offerOrders, setOfferOrders] = useState<OfferOrderDoc[]>([]);
   const [store, setStore] = useState<StoreDoc | null>(null);
   const [customers, setCustomers] = useState<CustomerCardDoc[]>([]);
   const [employees, setEmployees] = useState<EmployeeDoc[]>([]);
@@ -241,6 +247,16 @@ export function MerchantApp({
   useEffect(() => {
     void loadAll();
   }, [loadAll]);
+
+  useEffect(() => {
+    if (!storeId) return;
+    return subscribeStoreOfferOrders(storeId, setOfferOrders);
+  }, [storeId]);
+
+  const pendingOrdersCount = useMemo(
+    () => offerOrders.filter((o) => o.status === 'PENDING').length,
+    [offerOrders],
+  );
 
   const pricingMap = useMemo(() => {
     const m = new Map<string, ProductPricingDoc>();
@@ -677,7 +693,14 @@ export function MerchantApp({
                 storeId={store.storeId}
                 userUid={profile.uid}
                 audience="STAFF"
-                onSelectNotification={() => setTab('STOCK')}
+                onSelectNotification={(n) => {
+                  if (n.type === 'NEW_ORDER') {
+                    setTab('OFFERS');
+                    setOffersSection('ORDERS');
+                  } else {
+                    setTab('STOCK');
+                  }
+                }}
               />
             )}
             <PWAInstallButton compact label={t.installApp} />
@@ -1476,6 +1499,47 @@ export function MerchantApp({
 
             {tab === 'OFFERS' && (
               <div className="space-y-5">
+                <div className="max-w-md grid grid-cols-2 gap-1.5 p-1.5 rounded-2xl bg-slate-200/70 dark:bg-[#191C28] border border-slate-200 dark:border-white/10">
+                  <button
+                    type="button"
+                    onClick={() => setOffersSection('MANAGE')}
+                    className={`min-h-[40px] rounded-xl text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer ${
+                      offersSection === 'MANAGE'
+                        ? 'bg-[#D4AF37] text-[#12141D]'
+                        : 'text-slate-600 dark:text-[#A0A5B8]'
+                    }`}
+                  >
+                    <Tag className="w-4 h-4" />
+                    <span>إدارة العروض</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setOffersSection('ORDERS')}
+                    className={`min-h-[40px] rounded-xl text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer ${
+                      offersSection === 'ORDERS'
+                        ? 'bg-[#D4AF37] text-[#12141D]'
+                        : 'text-slate-600 dark:text-[#A0A5B8]'
+                    }`}
+                  >
+                    <ShoppingBag className="w-4 h-4" />
+                    <span>طلبات الزبائن</span>
+                    {pendingOrdersCount > 0 && (
+                      <span className="px-1.5 py-0.5 rounded-full bg-rose-600 text-white text-[10px] font-bold tabular-nums">
+                        {pendingOrdersCount}
+                      </span>
+                    )}
+                  </button>
+                </div>
+
+                {offersSection === 'ORDERS' && storeId ? (
+                  <OfferOrdersPanel
+                    storeId={storeId}
+                    orders={offerOrders}
+                    staffProfile={profile}
+                    onFeedback={(msg) => setFeedback(msg)}
+                  />
+                ) : (
+                  <>
                 <form
                   onSubmit={handleCreateOffer}
                   className="rounded-3xl bg-white dark:bg-[#191C28] border border-slate-200 dark:border-white/10 p-5 space-y-3"
@@ -1652,6 +1716,8 @@ export function MerchantApp({
                     );
                   })}
                 </div>
+                  </>
+                )}
               </div>
             )}
 

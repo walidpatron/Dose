@@ -165,7 +165,12 @@ export interface OfferDoc {
 }
 
 export type NotificationAudience = 'CUSTOMER' | 'STAFF';
-export type NotificationType = 'NEW_OFFER' | 'LOW_STOCK' | 'GEOFENCE_MARKETING';
+export type NotificationType =
+  | 'NEW_OFFER'
+  | 'LOW_STOCK'
+  | 'GEOFENCE_MARKETING'
+  | 'NEW_ORDER'
+  | 'ORDER_STATUS';
 
 export interface NotificationDoc {
   id: string;
@@ -178,6 +183,33 @@ export interface NotificationDoc {
   stockMl?: number;
   createdByUid: string;
   createdAt?: Timestamp;
+}
+
+export type OfferOrderStatus =
+  | 'PENDING'
+  | 'CONFIRMED'
+  | 'READY'
+  | 'COMPLETED'
+  | 'CANCELLED';
+
+export interface OfferOrderDoc {
+  orderId: string;
+  storeId: string;
+  offerId: string;
+  offerTitle: string;
+  unitPriceDzd: number;
+  quantity: number;
+  totalPriceDzd: number;
+  customerUid: string;
+  customerName: string;
+  customerPhone?: string;
+  shortCardId?: string;
+  note?: string;
+  status: OfferOrderStatus;
+  handledByUid?: string;
+  handledByName?: string;
+  createdAt?: Timestamp;
+  updatedAt?: Timestamp;
 }
 
 export type GeofenceRadiusM = 100 | 250 | 500 | 1000 | 2000;

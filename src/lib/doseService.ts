@@ -53,6 +53,8 @@ import type {
   NotificationAudience,
   NotificationDoc,
   OfferDoc,
+  OfferOrderDoc,
+  OfferOrderStatus,
   PlatformSettingsDoc,
   PrivateCardSecretDoc,
   ProductDoc,
@@ -1962,4 +1964,161 @@ export function subscribeCustomerPersonalAlerts(
       // Non-fatal
     },
   );
+}
+
+// ---------------------------------------------------------------------------
+// CUSTOMER OFFER ORDERS
+// ---------------------------------------------------------------------------
+const ORDER_STATUS_LABEL_AR: Record<OfferOrderStatus, string> = {
+  PENDING: 'قيد الانتظار',
+  CONFIRMED: 'تم تأكيد الطلب',
+  READY: 'جاهز للاستلام',
+  COMPLETED: 'تم التسليم',
+  CANCELLED: 'ملغي',
+};
+
+export async function createOfferOrder(params: {
+  storeId: string;
+  offer: OfferDoc;
+  quantity: number;
+  customerProfile: UserProfile;
+  customerPhone?: string;
+  shortCardId?: string;
+  note?: string;
+}): Promise<OfferOrderDoc> {
+  const safeQty = Math.max(1, Math.min(20, Math.round(Number(params.quantity) || 1)));
+  const unitPrice = Number(params.offer.priceDzd);
+  const totalPrice = unitPrice * safeQty;
+  const orderId = sanitizeFirestoreId(`ord_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`);
+  const cleanName = (params.customerProfile.fullName || 'زبون').trim().slice(0, 80);
+  const cleanPhone = params.customerPhone?.trim().slice(0, 30);
+  const cleanNote = params.note?.trim().slice(0, 300);
+  const cleanTitle = params.offer.title.trim().slice(0, 120);
+
+  const orderData = {
+    orderId,
+    storeId: params.storeId,
+    offerId: params.offer.id,
+    offerTitle: cleanTitle,
+    unitPriceDzd: unitPrice,
+    quantity: safeQty,
+    totalPriceDzd: totalPrice,
+    customerUid: params.customerProfile.uid,
+    customerName: cleanName,
+    ...(cleanPhone ? { customerPhone: cleanPhone } : {}),
+    ...(params.shortCardId?.trim() ? { shortCardId: params.shortCardId.trim().slice(0, 16) } : {}),
+    ...(cleanNote ? { note: cleanNote } : {}),
+    status: 'PENDING' as const,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  };
+
+  const notifId = sanitizeFirestoreId(`ntf_ord_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`);
+  const notifData = {
+    id: notifId,
+    storeId: params.storeId,
+    audience: 'STAFF' as const,
+    type: 'NEW_ORDER' as const,
+    title: `طلب عرض جديد: ${cleanTitle}`.slice(0, 120),
+    body: `${cleanName} · الكمية: ${safeQty} · الإجمالي: ${totalPrice.toLocaleString('en-US')} د.ج`.slice(0, 300),
+    relatedId: orderId,
+    createdByUid: params.customerProfile.uid,
+    createdAt: serverTimestamp(),
+  };
+
+  const batch = writeBatch(db);
+  batch.set(doc(db, 'stores', params.storeId, 'offer_orders', orderId), orderData);
+  batch.set(doc(db, 'stores', params.storeId, 'notifications', notifId), notifData);
+
+  try {
+    await batch.commit();
+    return orderData as unknown as OfferOrderDoc;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `stores/${params.storeId}/offer_orders/${orderId}`);
+  }
+}
+
+export function subscribeStoreOfferOrders(
+  storeId: string,
+  onUpdate: (items: OfferOrderDoc[]) => void,
+  customerUid?: string,
+): () => void {
+  const baseCol = collection(db, 'stores', storeId, 'offer_orders');
+  const q = customerUid
+    ? query(baseCol, where('customerUid', '==', customerUid), limit(50))
+    : query(baseCol, limit(100));
+
+  return onSnapshot(
+    q,
+    (snap) => {
+      const items = snap.docs
+        .map((d) => d.data() as OfferOrderDoc)
+        .sort((a, b) => (b.createdAt?.toMillis() ?? 0) - (a.createdAt?.toMillis() ?? 0));
+      onUpdate(items);
+    },
+    () => {
+      // Non-fatal listener fallback
+    },
+  );
+}
+
+export async function updateOfferOrderStatus(params: {
+  storeId: string;
+  order: OfferOrderDoc;
+  nextStatus: OfferOrderStatus;
+  staffProfile: UserProfile;
+}): Promise<void> {
+  const orderRef = doc(db, 'stores', params.storeId, 'offer_orders', params.order.orderId);
+  const alertId = sanitizeFirestoreId(`alt_ord_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`);
+  const alertRef = doc(
+    db,
+    'stores',
+    params.storeId,
+    'customers',
+    params.order.customerUid,
+    'alerts',
+    alertId,
+  );
+  const statusLabel = ORDER_STATUS_LABEL_AR[params.nextStatus];
+
+  const batch = writeBatch(db);
+  batch.update(orderRef, {
+    status: params.nextStatus,
+    handledByUid: params.staffProfile.uid,
+    handledByName: (params.staffProfile.fullName || 'فريق المحل').trim().slice(0, 80),
+    updatedAt: serverTimestamp(),
+  });
+  batch.set(alertRef, {
+    id: alertId,
+    storeId: params.storeId,
+    audience: 'CUSTOMER',
+    type: 'ORDER_STATUS',
+    title: `تحديث طلبك: ${statusLabel}`.slice(0, 120),
+    body: `${params.order.offerTitle} (×${params.order.quantity}) — ${params.order.totalPriceDzd.toLocaleString('en-US')} د.ج`.slice(0, 300),
+    relatedId: params.order.orderId,
+    createdByUid: params.staffProfile.uid,
+    createdAt: serverTimestamp(),
+  });
+
+  try {
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(
+      error,
+      OperationType.UPDATE,
+      `stores/${params.storeId}/offer_orders/${params.order.orderId}`,
+    );
+  }
+}
+
+export async function cancelOfferOrderByCustomer(storeId: string, orderId: string): Promise<void> {
+  const path = `stores/${storeId}/offer_orders/${orderId}`;
+  try {
+    await updateDoc(doc(db, 'stores', storeId, 'offer_orders', orderId), {
+      status: 'CANCELLED',
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
 }
