@@ -34,6 +34,7 @@ import type {
 } from '../../types/dose';
 import { QrCodeDisplay } from '../qr/QrCodeDisplay';
 import { PWAInstallButton } from '../pwa/PWAInstallButton';
+import { CustomerGeofenceCard } from './CustomerGeofenceCard';
 import { NotificationsBell } from './NotificationsBell';
 import { SettingsView } from './SettingsView';
 
@@ -432,6 +433,17 @@ export function CustomerApp({
                       </p>
                     )}
                   </div>
+
+                  <CustomerGeofenceCard
+                    storeId={store.storeId}
+                    storeName={store.name}
+                    profile={profile}
+                    card={card}
+                    compact
+                    onCardUpdated={(partial) =>
+                      setCard((prev) => (prev ? { ...prev, ...partial } : prev))
+                    }
+                  />
                 </div>
               </div>
             )}
@@ -548,16 +560,27 @@ export function CustomerApp({
             )}
 
             {tab === 'SETTINGS' && (
-              <SettingsView
-                profile={profile}
-                store={store}
-                lang={lang}
-                theme={theme}
-                onChangeLang={onChangeLang}
-                onChangeTheme={onChangeTheme}
-                onProfileUpdated={onProfileUpdated}
-                onSignOut={onSignOut}
-              />
+              <div className="space-y-5">
+                <CustomerGeofenceCard
+                  storeId={store.storeId}
+                  storeName={store.name}
+                  profile={profile}
+                  card={card}
+                  onCardUpdated={(partial) =>
+                    setCard((prev) => (prev ? { ...prev, ...partial } : prev))
+                  }
+                />
+                <SettingsView
+                  profile={profile}
+                  store={store}
+                  lang={lang}
+                  theme={theme}
+                  onChangeLang={onChangeLang}
+                  onChangeTheme={onChangeTheme}
+                  onProfileUpdated={onProfileUpdated}
+                  onSignOut={onSignOut}
+                />
+              </div>
             )}
           </>
         )}

@@ -95,6 +95,9 @@ export interface CustomerCardDoc {
   rewardsRedeemedTotal: number;
   lifetimePurchases: number;
   status: CardStatus;
+  geofenceLocationConsent?: boolean;
+  marketingNotificationsEnabled?: boolean;
+  geofenceConsentUpdatedAt?: Timestamp;
   joinedAt?: Timestamp;
   updatedAt?: Timestamp;
 }
@@ -162,7 +165,7 @@ export interface OfferDoc {
 }
 
 export type NotificationAudience = 'CUSTOMER' | 'STAFF';
-export type NotificationType = 'NEW_OFFER' | 'LOW_STOCK';
+export type NotificationType = 'NEW_OFFER' | 'LOW_STOCK' | 'GEOFENCE_MARKETING';
 
 export interface NotificationDoc {
   id: string;
@@ -174,6 +177,73 @@ export interface NotificationDoc {
   relatedId?: string;
   stockMl?: number;
   createdByUid: string;
+  createdAt?: Timestamp;
+}
+
+export type GeofenceRadiusM = 100 | 250 | 500 | 1000 | 2000;
+
+export interface GeofenceSettingsDoc {
+  storeId: string;
+  enabled: boolean;
+  marketingNotificationsEnabled: boolean;
+  latitude: number;
+  longitude: number;
+  radiusMeters: GeofenceRadiusM;
+  cooldownHours: number;
+  maxAccuracyMeters: number;
+  openDays: number[];
+  openTime: string;
+  closeTime: string;
+  notificationTitle: string;
+  notificationBody: string;
+  linkedOfferId?: string;
+  linkedProductName?: string;
+  updatedByUid: string;
+  updatedAt?: Timestamp;
+}
+
+export interface CustomerDeviceDoc {
+  deviceId: string;
+  storeId: string;
+  customerUid: string;
+  deviceLabel: string;
+  platform: 'WEB' | 'ANDROID' | 'IOS';
+  pushToken?: string;
+  pushEnabled: boolean;
+  permissionState: 'granted' | 'denied' | 'default' | 'unsupported';
+  createdAt?: Timestamp;
+  updatedAt?: Timestamp;
+}
+
+export interface GeofenceStateDoc {
+  customerUid: string;
+  storeId: string;
+  lastSentAt?: Timestamp;
+  lastEventId?: string;
+  lastDistanceM?: number;
+  updatedAt?: Timestamp;
+}
+
+export type GeofenceEventType =
+  | 'ENTER_SENT'
+  | 'TEST_SENT'
+  | 'SKIPPED_COOLDOWN'
+  | 'SKIPPED_CLOSED'
+  | 'SKIPPED_ACCURACY'
+  | 'ERROR';
+
+export interface GeofenceEventDoc {
+  eventId: string;
+  storeId: string;
+  customerUid: string;
+  customerName: string;
+  type: GeofenceEventType;
+  distanceM?: number;
+  accuracyM?: number;
+  title: string;
+  body: string;
+  linkedOfferId?: string;
+  reason?: string;
   createdAt?: Timestamp;
 }
 

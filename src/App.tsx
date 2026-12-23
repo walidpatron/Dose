@@ -30,6 +30,13 @@ export default function App() {
   const [firebaseUser, setFirebaseUser] = useState<FirebaseUser | null>(null);
   const [profile, setProfile] = useState<UserProfile | null>(null);
   const [showDevTools, setShowDevTools] = useState(false);
+  const [mapsQuotaExceeded, setMapsQuotaExceeded] = useState(false);
+
+  useEffect(() => {
+    const onQuota = () => setMapsQuotaExceeded(true);
+    window.addEventListener('gmp-quota-exceeded', onQuota);
+    return () => window.removeEventListener('gmp-quota-exceeded', onQuota);
+  }, []);
 
   const [lang, setLang] = useState<AppLang>(() => {
     const saved = localStorage.getItem('dose_lang');
@@ -178,6 +185,33 @@ export default function App() {
 
   return (
     <ErrorBoundary>
+      {mapsQuotaExceeded && (
+        <div
+          role="alert"
+          className="sticky top-0 z-50 w-full bg-amber-500 text-[#12141D] px-4 py-2 text-xs font-bold flex flex-wrap items-center justify-between gap-2 shadow-md"
+        >
+          <span>
+            تم الوصول إلى حد الاستخدام المؤقت لمفتاح خريطة Google Maps التجريبي. يمكنك المتابعة بإدخال الإحداثيات يدوياً أو ربط مفتاح خاص بك.
+          </span>
+          <div className="flex items-center gap-3 shrink-0">
+            <a
+              href="https://developers.google.com/maps/ai/ai-studio?utm_campaign=gmp_mcp_codeassist_v1_aistudio#quota_exceeded_errors"
+              target="_blank"
+              rel="noreferrer"
+              className="underline font-extrabold"
+            >
+              معرفة التفاصيل
+            </a>
+            <button
+              type="button"
+              onClick={() => setMapsQuotaExceeded(false)}
+              className="px-2 py-0.5 rounded bg-[#12141D]/15 hover:bg-[#12141D]/25 cursor-pointer"
+            >
+              إخفاء
+            </button>
+          </div>
+        </div>
+      )}
       {!firebaseUser || !profile || profile.accountStatus !== 'ACTIVE' ? (
         <AuthScreen
           firebaseUser={firebaseUser}

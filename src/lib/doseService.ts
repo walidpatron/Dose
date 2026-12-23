@@ -41,8 +41,14 @@ import type {
   AppTheme,
   BottleSizeDoc,
   CustomerCardDoc,
+  CustomerDeviceDoc,
   EmployeeDoc,
   EmployeeInviteDoc,
+  GeofenceEventDoc,
+  GeofenceEventType,
+  GeofenceRadiusM,
+  GeofenceSettingsDoc,
+  GeofenceStateDoc,
   LoyaltyTxDoc,
   NotificationAudience,
   NotificationDoc,
@@ -1570,4 +1576,390 @@ export async function savePlatformSettings(
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, 'platform_settings/config');
   }
+}
+
+// ---------------------------------------------------------------------------
+// GEOFENCING MARKETING & MULTI-DEVICE PUSH REGISTRATION
+// ---------------------------------------------------------------------------
+const VALID_RADII: GeofenceRadiusM[] = [100, 250, 500, 1000, 2000];
+
+export async function getGeofenceSettings(storeId: string): Promise<GeofenceSettingsDoc | null> {
+  try {
+    const snap = await getDoc(doc(db, 'stores', storeId, 'geofence_settings', 'config'));
+    return snap.exists() ? (snap.data() as GeofenceSettingsDoc) : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function saveGeofenceSettings(
+  storeId: string,
+  actorUid: string,
+  settings: Omit<GeofenceSettingsDoc, 'storeId' | 'updatedByUid' | 'updatedAt'>,
+): Promise<GeofenceSettingsDoc> {
+  const safeRadius: GeofenceRadiusM = VALID_RADII.includes(settings.radiusMeters)
+    ? settings.radiusMeters
+    : 500;
+  const safeLat = Math.max(-90, Math.min(90, Number(settings.latitude) || 0));
+  const safeLng = Math.max(-180, Math.min(180, Number(settings.longitude) || 0));
+  const safeCooldown = Math.max(1, Math.min(168, Math.round(Number(settings.cooldownHours) || 24)));
+  const safeMaxAcc = Math.max(20, Math.min(500, Math.round(Number(settings.maxAccuracyMeters) || 150)));
+  const safeDays = Array.from(
+    new Set(settings.openDays.filter((d) => Number.isInteger(d) && d >= 0 && d <= 6)),
+  ).sort((a, b) => a - b);
+
+  const payload = {
+    storeId,
+    enabled: Boolean(settings.enabled),
+    marketingNotificationsEnabled: Boolean(settings.marketingNotificationsEnabled),
+    latitude: Number(safeLat.toFixed(6)),
+    longitude: Number(safeLng.toFixed(6)),
+    radiusMeters: safeRadius,
+    cooldownHours: safeCooldown,
+    maxAccuracyMeters: safeMaxAcc,
+    openDays: safeDays,
+    openTime: /^\d{2}:\d{2}$/.test(settings.openTime) ? settings.openTime : '09:00',
+    closeTime: /^\d{2}:\d{2}$/.test(settings.closeTime) ? settings.closeTime : '21:00',
+    notificationTitle: settings.notificationTitle.trim().slice(0, 120) || '🌸 أنت قريب من عالم العطور!',
+    notificationBody:
+      settings.notificationBody.trim().slice(0, 300) || '✨ رائحتك المفضلة تنتظرك!',
+    ...(settings.linkedOfferId?.trim()
+      ? { linkedOfferId: settings.linkedOfferId.trim().slice(0, 128) }
+      : {}),
+    ...(settings.linkedProductName?.trim()
+      ? { linkedProductName: settings.linkedProductName.trim().slice(0, 120) }
+      : {}),
+    updatedByUid: actorUid,
+    updatedAt: serverTimestamp(),
+  };
+
+  try {
+    await setDoc(doc(db, 'stores', storeId, 'geofence_settings', 'config'), payload);
+    return (await getGeofenceSettings(storeId)) ?? (payload as unknown as GeofenceSettingsDoc);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `stores/${storeId}/geofence_settings/config`);
+  }
+}
+
+export async function updateCustomerGeofenceConsent(params: {
+  storeId: string;
+  customerUid: string;
+  locationConsent: boolean;
+  marketingEnabled: boolean;
+}): Promise<void> {
+  const path = `stores/${params.storeId}/customers/${params.customerUid}`;
+  try {
+    await updateDoc(doc(db, 'stores', params.storeId, 'customers', params.customerUid), {
+      geofenceLocationConsent: params.locationConsent,
+      marketingNotificationsEnabled: params.marketingEnabled,
+      geofenceConsentUpdatedAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function tryGetFcmPushToken(): Promise<string | undefined> {
+  const vapidKey = (import.meta.env.VITE_FIREBASE_VAPID_KEY as string | undefined)?.trim();
+  if (!vapidKey || typeof window === 'undefined' || !('Notification' in window)) {
+    return undefined;
+  }
+  if (Notification.permission !== 'granted') return undefined;
+  try {
+    const messagingMod = await import('firebase/messaging');
+    const supported = await messagingMod.isSupported();
+    if (!supported) return undefined;
+    const { getApp } = await import('firebase/app');
+    const messaging = messagingMod.getMessaging(getApp());
+    const swReg =
+      'serviceWorker' in navigator ? await navigator.serviceWorker.getRegistration() : undefined;
+    const token = await messagingMod.getToken(messaging, {
+      vapidKey,
+      ...(swReg ? { serviceWorkerRegistration: swReg } : {}),
+    });
+    return token ? token.slice(0, 1024) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+export async function registerCustomerDevice(params: {
+  storeId: string;
+  customerUid: string;
+  deviceId: string;
+  deviceLabel: string;
+  platform: 'WEB' | 'ANDROID' | 'IOS';
+  pushEnabled: boolean;
+  permissionState: 'granted' | 'denied' | 'default' | 'unsupported';
+  pushToken?: string;
+}): Promise<void> {
+  const safeDeviceId = sanitizeFirestoreId(params.deviceId);
+  const path = `stores/${params.storeId}/customers/${params.customerUid}/devices/${safeDeviceId}`;
+  const ref = doc(
+    db,
+    'stores',
+    params.storeId,
+    'customers',
+    params.customerUid,
+    'devices',
+    safeDeviceId,
+  );
+  try {
+    const existing = await getDoc(ref);
+    const base = {
+      deviceId: safeDeviceId,
+      storeId: params.storeId,
+      customerUid: params.customerUid,
+      deviceLabel: params.deviceLabel.trim().slice(0, 80) || 'جهاز ويب',
+      platform: params.platform,
+      pushEnabled: params.pushEnabled,
+      permissionState: params.permissionState,
+      ...(params.pushToken ? { pushToken: params.pushToken.slice(0, 1024) } : {}),
+      updatedAt: serverTimestamp(),
+    };
+    if (existing.exists()) {
+      await updateDoc(ref, base);
+    } else {
+      await setDoc(ref, { ...base, createdAt: serverTimestamp() });
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function listCustomerDevices(
+  storeId: string,
+  customerUid: string,
+): Promise<CustomerDeviceDoc[]> {
+  try {
+    const snap = await getDocs(
+      query(
+        collection(db, 'stores', storeId, 'customers', customerUid, 'devices'),
+        limit(20),
+      ),
+    );
+    return snap.docs
+      .map((d) => d.data() as CustomerDeviceDoc)
+      .sort((a, b) => (b.updatedAt?.toMillis() ?? 0) - (a.updatedAt?.toMillis() ?? 0));
+  } catch {
+    return [];
+  }
+}
+
+export async function removeCustomerDevice(
+  storeId: string,
+  customerUid: string,
+  deviceId: string,
+): Promise<void> {
+  const path = `stores/${storeId}/customers/${customerUid}/devices/${deviceId}`;
+  try {
+    await deleteDoc(doc(db, 'stores', storeId, 'customers', customerUid, 'devices', deviceId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function getCustomerGeofenceState(
+  storeId: string,
+  customerUid: string,
+): Promise<GeofenceStateDoc | null> {
+  try {
+    const snap = await getDoc(doc(db, 'stores', storeId, 'geofence_state', customerUid));
+    return snap.exists() ? (snap.data() as GeofenceStateDoc) : null;
+  } catch {
+    return null;
+  }
+}
+
+export async function logGeofenceSkippedEvent(params: {
+  storeId: string;
+  customerUid: string;
+  customerName: string;
+  type: Exclude<GeofenceEventType, 'ENTER_SENT' | 'TEST_SENT'>;
+  title: string;
+  body: string;
+  distanceM?: number;
+  accuracyM?: number;
+  reason: string;
+}): Promise<void> {
+  const eventId = sanitizeFirestoreId(`gf_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`);
+  try {
+    await setDoc(doc(db, 'stores', params.storeId, 'geofence_events', eventId), {
+      eventId,
+      storeId: params.storeId,
+      customerUid: params.customerUid,
+      customerName: (params.customerName || 'زبون').trim().slice(0, 80),
+      type: params.type,
+      ...(params.distanceM !== undefined
+        ? { distanceM: Math.max(0, Math.min(100000, Math.round(params.distanceM))) }
+        : {}),
+      ...(params.accuracyM !== undefined
+        ? { accuracyM: Math.max(0, Math.min(100000, Math.round(params.accuracyM))) }
+        : {}),
+      title: params.title.trim().slice(0, 120),
+      body: params.body.trim().slice(0, 300),
+      reason: params.reason.trim().slice(0, 250),
+      createdAt: serverTimestamp(),
+    });
+  } catch {
+    // Non-fatal diagnostic log
+  }
+}
+
+/**
+ * Atomic transaction that:
+ * 1. Verifies server-side anti-duplicate cooldown on `geofence_state/{customerUid}`
+ * 2. Updates `lastSentAt = request.time`
+ * 3. Creates a personal `GEOFENCE_MARKETING` alert in `customers/{customerUid}/alerts`
+ * 4. Appends an `ENTER_SENT` audit entry in `geofence_events`
+ */
+export async function commitGeofenceEntryNotificationAtomic(params: {
+  storeId: string;
+  customerUid: string;
+  customerName: string;
+  settings: GeofenceSettingsDoc;
+  distanceM: number;
+  accuracyM: number;
+}): Promise<{ sent: boolean; reason?: 'COOLDOWN' | 'ERROR'; eventId?: string }> {
+  const stateRef = doc(db, 'stores', params.storeId, 'geofence_state', params.customerUid);
+  const eventId = sanitizeFirestoreId(`gf_in_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`);
+  const alertId = sanitizeFirestoreId(`alt_gf_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`);
+  const eventRef = doc(db, 'stores', params.storeId, 'geofence_events', eventId);
+  const alertRef = doc(
+    db,
+    'stores',
+    params.storeId,
+    'customers',
+    params.customerUid,
+    'alerts',
+    alertId,
+  );
+
+  const safeDistance = Math.max(0, Math.min(100000, Math.round(params.distanceM)));
+  const safeAccuracy = Math.max(0, Math.min(100000, Math.round(params.accuracyM)));
+  const title = params.settings.notificationTitle.trim().slice(0, 120);
+  const body = params.settings.notificationBody.trim().slice(0, 300);
+
+  try {
+    await runTransaction(db, async (tx) => {
+      const stateSnap = await tx.get(stateRef);
+      if (stateSnap.exists()) {
+        const prev = stateSnap.data() as GeofenceStateDoc;
+        const lastMs = prev.lastSentAt?.toMillis() ?? 0;
+        const cooldownMs = Math.max(1, Math.min(168, params.settings.cooldownHours || 24)) * 3600000;
+        if (lastMs > 0 && Date.now() - lastMs < cooldownMs) {
+          throw new Error('COOLDOWN');
+        }
+      }
+
+      tx.set(stateRef, {
+        customerUid: params.customerUid,
+        storeId: params.storeId,
+        lastSentAt: serverTimestamp(),
+        lastEventId: eventId,
+        lastDistanceM: safeDistance,
+        updatedAt: serverTimestamp(),
+      });
+
+      tx.set(alertRef, {
+        id: alertId,
+        storeId: params.storeId,
+        audience: 'CUSTOMER',
+        type: 'GEOFENCE_MARKETING',
+        title,
+        body,
+        ...(params.settings.linkedOfferId ? { relatedId: params.settings.linkedOfferId } : {}),
+        createdByUid: params.customerUid,
+        createdAt: serverTimestamp(),
+      });
+
+      tx.set(eventRef, {
+        eventId,
+        storeId: params.storeId,
+        customerUid: params.customerUid,
+        customerName: (params.customerName || 'زبون').trim().slice(0, 80),
+        type: 'ENTER_SENT',
+        distanceM: safeDistance,
+        accuracyM: safeAccuracy,
+        title,
+        body,
+        ...(params.settings.linkedOfferId ? { linkedOfferId: params.settings.linkedOfferId } : {}),
+        reason: `دخول النطاق (${safeDistance}م · دقة ±${safeAccuracy}م)`,
+        createdAt: serverTimestamp(),
+      });
+    });
+
+    return { sent: true, eventId };
+  } catch (err) {
+    if (err instanceof Error && err.message === 'COOLDOWN') {
+      return { sent: false, reason: 'COOLDOWN' };
+    }
+    return { sent: false, reason: 'ERROR' };
+  }
+}
+
+export async function recordTestGeofenceNotification(params: {
+  storeId: string;
+  actorUid: string;
+  actorName: string;
+  title: string;
+  body: string;
+  linkedOfferId?: string;
+}): Promise<string> {
+  const eventId = sanitizeFirestoreId(`gf_test_${Date.now()}`);
+  try {
+    await setDoc(doc(db, 'stores', params.storeId, 'geofence_events', eventId), {
+      eventId,
+      storeId: params.storeId,
+      customerUid: params.actorUid,
+      customerName: (params.actorName || 'التاجر').trim().slice(0, 80),
+      type: 'TEST_SENT',
+      distanceM: 0,
+      title: params.title.trim().slice(0, 120),
+      body: params.body.trim().slice(0, 300),
+      ...(params.linkedOfferId?.trim() ? { linkedOfferId: params.linkedOfferId.trim().slice(0, 128) } : {}),
+      reason: 'إشعار تجريبي من لوحة إعدادات Geofencing',
+      createdAt: serverTimestamp(),
+    });
+    return eventId;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, `stores/${params.storeId}/geofence_events/${eventId}`);
+  }
+}
+
+export async function listStoreGeofenceEvents(storeId: string): Promise<GeofenceEventDoc[]> {
+  try {
+    const snap = await getDocs(
+      query(collection(db, 'stores', storeId, 'geofence_events'), limit(40)),
+    );
+    return snap.docs
+      .map((d) => d.data() as GeofenceEventDoc)
+      .sort((a, b) => (b.createdAt?.toMillis() ?? 0) - (a.createdAt?.toMillis() ?? 0));
+  } catch {
+    return [];
+  }
+}
+
+export function subscribeCustomerPersonalAlerts(
+  storeId: string,
+  customerUid: string,
+  onUpdate: (items: NotificationDoc[]) => void,
+): () => void {
+  const q = query(
+    collection(db, 'stores', storeId, 'customers', customerUid, 'alerts'),
+    limit(20),
+  );
+  return onSnapshot(
+    q,
+    (snap) => {
+      const items = snap.docs
+        .map((d) => d.data() as NotificationDoc)
+        .sort((a, b) => (b.createdAt?.toMillis() ?? 0) - (a.createdAt?.toMillis() ?? 0));
+      onUpdate(items);
+    },
+    () => {
+      // Non-fatal
+    },
+  );
 }

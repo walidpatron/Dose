@@ -9,6 +9,7 @@ import {
   Loader2,
   Plus,
   QrCode,
+  Radar,
   RotateCcw,
   Save,
   Settings,
@@ -68,6 +69,7 @@ import type {
 } from '../../types/dose';
 import { CameraQrScanner } from '../qr/CameraQrScanner';
 import { PWAInstallButton } from '../pwa/PWAInstallButton';
+import { GeofencingSettingsView } from './GeofencingSettingsView';
 import { NotificationsBell } from './NotificationsBell';
 import { PosSalePanel } from './PosSalePanel';
 import { QrConfirmModal } from './QrConfirmModal';
@@ -97,6 +99,7 @@ export function MerchantApp({
 }: MerchantAppProps) {
   const t = I18N[lang];
   const [tab, setTab] = useState<MerchantTab>('DASH');
+  const [settingsSection, setSettingsSection] = useState<'STORE' | 'GEOFENCE'>('STORE');
   const [store, setStore] = useState<StoreDoc | null>(null);
   const [customers, setCustomers] = useState<CustomerCardDoc[]>([]);
   const [employees, setEmployees] = useState<EmployeeDoc[]>([]);
@@ -1654,6 +1657,44 @@ export function MerchantApp({
 
             {tab === 'SETTINGS' && (
               <div className="space-y-6">
+                <div className="max-w-2xl mx-auto grid grid-cols-2 gap-1.5 p-1.5 rounded-2xl bg-slate-200/70 dark:bg-[#191C28] border border-slate-200 dark:border-white/10">
+                  <button
+                    type="button"
+                    onClick={() => setSettingsSection('STORE')}
+                    className={`min-h-[40px] rounded-xl text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors ${
+                      settingsSection === 'STORE'
+                        ? 'bg-[#D4AF37] text-[#12141D]'
+                        : 'text-slate-600 dark:text-[#A0A5B8]'
+                    }`}
+                  >
+                    <Settings className="w-4 h-4" />
+                    <span>بيانات المحل والولاء</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSettingsSection('GEOFENCE')}
+                    className={`min-h-[40px] rounded-xl text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors ${
+                      settingsSection === 'GEOFENCE'
+                        ? 'bg-[#D4AF37] text-[#12141D]'
+                        : 'text-slate-600 dark:text-[#A0A5B8]'
+                    }`}
+                  >
+                    <Radar className="w-4 h-4" />
+                    <span>Geofencing Settings</span>
+                  </button>
+                </div>
+
+                {settingsSection === 'GEOFENCE' && store ? (
+                  <GeofencingSettingsView
+                    storeId={store.storeId}
+                    storeName={store.name}
+                    merchantProfile={profile}
+                    offers={offers}
+                    products={products}
+                    onFeedback={(msg) => setFeedback(msg)}
+                  />
+                ) : (
+                  <>
                 <form
                   onSubmit={handleSaveStoreSettings}
                   className="max-w-2xl mx-auto rounded-3xl bg-white dark:bg-[#191C28] border border-slate-200 dark:border-white/10 p-5 space-y-4"
@@ -1755,6 +1796,8 @@ export function MerchantApp({
                   onProfileUpdated={onProfileUpdated}
                   onSignOut={onSignOut}
                 />
+                  </>
+                )}
               </div>
             )}
           </>

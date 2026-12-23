@@ -166,7 +166,7 @@ service cloud.firestore {
 
     function isValidCustomerCard(data) {
       return data.keys().hasAll(['customerUid', 'storeId', 'fullName', 'shortCardId', 'qrTokenHash', 'eligiblePurchases', 'loyaltyBottleVolumesMl', 'rewardsAvailable', 'rewardsRedeemedTotal', 'lifetimePurchases', 'status', 'joinedAt', 'updatedAt'])
-        && data.keys().hasOnly(['customerUid', 'storeId', 'fullName', 'photoUrl', 'shortCardId', 'qrTokenHash', 'eligiblePurchases', 'loyaltyBottleVolumesMl', 'rewardsAvailable', 'rewardsRedeemedTotal', 'lifetimePurchases', 'status', 'joinedAt', 'updatedAt'])
+        && data.keys().hasOnly(['customerUid', 'storeId', 'fullName', 'photoUrl', 'shortCardId', 'qrTokenHash', 'eligiblePurchases', 'loyaltyBottleVolumesMl', 'rewardsAvailable', 'rewardsRedeemedTotal', 'lifetimePurchases', 'status', 'geofenceLocationConsent', 'marketingNotificationsEnabled', 'geofenceConsentUpdatedAt', 'joinedAt', 'updatedAt'])
         && isValidId(data.customerUid)
         && isValidId(data.storeId)
         && isStr(data.fullName, 2, 80)
@@ -180,6 +180,9 @@ service cloud.firestore {
         && data.rewardsRedeemedTotal is int && data.rewardsRedeemedTotal >= 0
         && data.lifetimePurchases is int && data.lifetimePurchases >= 0
         && data.status in ['ACTIVE', 'SUSPENDED']
+        && (!('geofenceLocationConsent' in data) || data.geofenceLocationConsent is bool)
+        && (!('marketingNotificationsEnabled' in data) || data.marketingNotificationsEnabled is bool)
+        && (!('geofenceConsentUpdatedAt' in data) || data.geofenceConsentUpdatedAt is timestamp)
         && data.joinedAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -264,13 +267,86 @@ service cloud.firestore {
         && isValidId(data.id)
         && isValidId(data.storeId)
         && data.audience in ['CUSTOMER', 'STAFF']
-        && data.type in ['NEW_OFFER', 'LOW_STOCK']
+        && data.type in ['NEW_OFFER', 'LOW_STOCK', 'GEOFENCE_MARKETING']
         && isStr(data.title, 1, 120)
         && isStr(data.body, 1, 300)
         && isOptStr(data, 'relatedId', 128)
         && (!('stockMl' in data) || (data.stockMl is int && data.stockMl >= 0))
         && isValidId(data.createdByUid)
         && data.createdAt is timestamp;
+    }
+
+    function isValidGeofenceSettings(data) {
+      return data.keys().hasAll(['storeId', 'enabled', 'marketingNotificationsEnabled', 'latitude', 'longitude', 'radiusMeters', 'cooldownHours', 'maxAccuracyMeters', 'openDays', 'openTime', 'closeTime', 'notificationTitle', 'notificationBody', 'updatedByUid', 'updatedAt'])
+        && data.keys().hasOnly(['storeId', 'enabled', 'marketingNotificationsEnabled', 'latitude', 'longitude', 'radiusMeters', 'cooldownHours', 'maxAccuracyMeters', 'openDays', 'openTime', 'closeTime', 'notificationTitle', 'notificationBody', 'linkedOfferId', 'linkedProductName', 'updatedByUid', 'updatedAt'])
+        && isValidId(data.storeId)
+        && data.enabled is bool
+        && data.marketingNotificationsEnabled is bool
+        && data.latitude is number && data.latitude >= -90 && data.latitude <= 90
+        && data.longitude is number && data.longitude >= -180 && data.longitude <= 180
+        && data.radiusMeters is int && data.radiusMeters in [100, 250, 500, 1000, 2000]
+        && data.cooldownHours is int && data.cooldownHours >= 1 && data.cooldownHours <= 168
+        && data.maxAccuracyMeters is int && data.maxAccuracyMeters >= 20 && data.maxAccuracyMeters <= 500
+        && data.openDays is list && data.openDays.size() <= 7
+        && isStr(data.openTime, 5, 5) && data.openTime.matches('^([01][0-9]|2[0-3]):[0-5][0-9]$')
+        && isStr(data.closeTime, 5, 5) && data.closeTime.matches('^([01][0-9]|2[0-3]):[0-5][0-9]$')
+        && isStr(data.notificationTitle, 1, 120)
+        && isStr(data.notificationBody, 1, 300)
+        && isOptStr(data, 'linkedOfferId', 128)
+        && isOptStr(data, 'linkedProductName', 120)
+        && isValidId(data.updatedByUid)
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCustomerDevice(data) {
+      return data.keys().hasAll(['deviceId', 'storeId', 'customerUid', 'deviceLabel', 'platform', 'pushEnabled', 'permissionState', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['deviceId', 'storeId', 'customerUid', 'deviceLabel', 'platform', 'pushToken', 'pushEnabled', 'permissionState', 'createdAt', 'updatedAt'])
+        && isValidId(data.deviceId)
+        && isValidId(data.storeId)
+        && isValidId(data.customerUid)
+        && isStr(data.deviceLabel, 1, 80)
+        && data.platform in ['WEB', 'ANDROID', 'IOS']
+        && isOptStr(data, 'pushToken', 1024)
+        && data.pushEnabled is bool
+        && data.permissionState in ['granted', 'denied', 'default', 'unsupported']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidGeofenceState(data) {
+      return data.keys().hasAll(['customerUid', 'storeId', 'lastSentAt', 'updatedAt'])
+        && data.keys().hasOnly(['customerUid', 'storeId', 'lastSentAt', 'lastEventId', 'lastDistanceM', 'updatedAt'])
+        && isValidId(data.customerUid)
+        && isValidId(data.storeId)
+        && data.lastSentAt is timestamp
+        && isOptStr(data, 'lastEventId', 128)
+        && (!('lastDistanceM' in data) || (data.lastDistanceM is int && data.lastDistanceM >= 0 && data.lastDistanceM <= 100000))
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidGeofenceEvent(data) {
+      return data.keys().hasAll(['eventId', 'storeId', 'customerUid', 'customerName', 'type', 'title', 'body', 'createdAt'])
+        && data.keys().hasOnly(['eventId', 'storeId', 'customerUid', 'customerName', 'type', 'distanceM', 'accuracyM', 'title', 'body', 'linkedOfferId', 'reason', 'createdAt'])
+        && isValidId(data.eventId)
+        && isValidId(data.storeId)
+        && isValidId(data.customerUid)
+        && isStr(data.customerName, 1, 80)
+        && data.type in ['ENTER_SENT', 'TEST_SENT', 'SKIPPED_COOLDOWN', 'SKIPPED_CLOSED', 'SKIPPED_ACCURACY', 'ERROR']
+        && (!('distanceM' in data) || (data.distanceM is int && data.distanceM >= 0 && data.distanceM <= 100000))
+        && (!('accuracyM' in data) || (data.accuracyM is int && data.accuracyM >= 0 && data.accuracyM <= 100000))
+        && isStr(data.title, 1, 120)
+        && isStr(data.body, 1, 300)
+        && isOptStr(data, 'linkedOfferId', 128)
+        && isOptStr(data, 'reason', 250)
+        && data.createdAt is timestamp;
+    }
+
+    function geofenceCooldownPassed(storeId, existingState) {
+      let cfg = get(/databases/$(database)/documents/stores/$(storeId)/geofence_settings/config);
+      let cooldownHours = (cfg != null && 'cooldownHours' in cfg.data && cfg.data.cooldownHours is int)
+        ? cfg.data.cooldownHours
+        : 24;
+      return request.time.toMillis() >= existingState.lastSentAt.toMillis() + (cooldownHours * 3600000);
     }
 
     function isValidTransaction(data) {
@@ -622,12 +698,64 @@ service cloud.firestore {
             // Merchant or Super Admin can suspend/reactivate card or reverse points
             ((isActiveStoreMerchant(storeId) || isSuperAdmin())
               && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'eligiblePurchases', 'loyaltyBottleVolumesMl', 'rewardsAvailable', 'rewardsRedeemedTotal', 'lifetimePurchases', 'updatedAt'])) ||
-            // Customer can only update their display name/photo (never loyalty counts or status)
+            // Customer can only update their display name/photo or geofence marketing consent (never loyalty counts or status)
             (isOwner(customerUid)
-              && incoming().diff(existing()).affectedKeys().hasOnly(['fullName', 'photoUrl', 'updatedAt']))
+              && incoming().diff(existing()).affectedKeys().hasOnly(['fullName', 'photoUrl', 'geofenceLocationConsent', 'marketingNotificationsEnabled', 'geofenceConsentUpdatedAt', 'updatedAt']))
           );
 
         allow delete: if false;
+
+        // 7b-1. Customer Registered Devices & Push Tokens (multi-device support)
+        match /devices/{deviceId} {
+          allow get, list: if isValidId(storeId) && isValidId(customerUid) && isSignedIn() && (
+            isOwner(customerUid) || isActiveStoreMerchant(storeId) || isSuperAdmin()
+          );
+          allow create: if isValidId(storeId) && isValidId(customerUid) && isValidId(deviceId)
+            && isOwner(customerUid)
+            && isValidCustomerDevice(incoming())
+            && incoming().deviceId == deviceId
+            && incoming().storeId == storeId
+            && incoming().customerUid == customerUid
+            && incoming().createdAt == request.time
+            && incoming().updatedAt == request.time;
+          allow update: if isValidId(storeId) && isValidId(customerUid) && isValidId(deviceId)
+            && isOwner(customerUid)
+            && isValidCustomerDevice(incoming())
+            && incoming().deviceId == existing().deviceId
+            && incoming().storeId == existing().storeId
+            && incoming().customerUid == existing().customerUid
+            && incoming().createdAt == existing().createdAt
+            && incoming().updatedAt == request.time;
+          allow delete: if isValidId(storeId) && isValidId(customerUid) && isValidId(deviceId) && (
+            isOwner(customerUid) || isActiveStoreMerchant(storeId) || isSuperAdmin()
+          );
+        }
+
+        // 7b-2. Customer Personal Alerts (e.g. GEOFENCE_MARKETING — strictly isolated per customer)
+        match /alerts/{alertId} {
+          allow get, list: if isValidId(storeId) && isValidId(customerUid) && isSignedIn() && (
+            isOwner(customerUid) || isActiveStoreMerchant(storeId) || isSuperAdmin()
+          );
+          allow create: if isValidId(storeId) && isValidId(customerUid) && isValidId(alertId)
+            && isValidNotification(incoming())
+            && incoming().id == alertId
+            && incoming().storeId == storeId
+            && incoming().audience == 'CUSTOMER'
+            && incoming().type == 'GEOFENCE_MARKETING'
+            && incoming().createdByUid == request.auth.uid
+            && incoming().createdAt == request.time
+            && (
+              isActiveStoreMerchant(storeId) ||
+              isSuperAdmin() ||
+              (isOwner(customerUid)
+                && existsAfter(/databases/$(database)/documents/stores/$(storeId)/geofence_state/$(customerUid))
+                && getAfter(/databases/$(database)/documents/stores/$(storeId)/geofence_state/$(customerUid)).data.lastSentAt == request.time)
+            );
+          allow update: if false;
+          allow delete: if isValidId(storeId) && isValidId(customerUid) && isValidId(alertId) && (
+            isOwner(customerUid) || isActiveStoreMerchant(storeId) || isSuperAdmin()
+          );
+        }
       }
 
       // 7c. Store Products (ml stock — non-financial fields readable by staff)
@@ -765,6 +893,73 @@ service cloud.firestore {
           );
         allow update: if false;
         allow delete: if isValidId(storeId) && isValidId(notifId) && (isActiveStoreMerchant(storeId) || isSuperAdmin());
+      }
+
+      // 7j. Store Geofencing Settings (readable by joined customers/staff, writable by merchant)
+      match /geofence_settings/{docId} {
+        allow get: if isValidId(storeId) && docId == 'config' && isSignedIn() && (
+          isSuperAdmin() ||
+          isActiveStoreStaff(storeId) ||
+          exists(/databases/$(database)/documents/stores/$(storeId)/customers/$(request.auth.uid))
+        );
+        allow list: if isValidId(storeId) && (isActiveStoreMerchant(storeId) || isSuperAdmin());
+        allow create, update: if isValidId(storeId) && docId == 'config'
+          && (isActiveStoreMerchant(storeId) || isSuperAdmin())
+          && isValidGeofenceSettings(incoming())
+          && incoming().storeId == storeId
+          && incoming().updatedByUid == request.auth.uid
+          && incoming().updatedAt == request.time;
+        allow delete: if false;
+      }
+
+      // 7k. Per-Customer Geofence Cooldown State (anti-duplicate enforced by Firestore Rules)
+      match /geofence_state/{customerUid} {
+        allow get: if isValidId(storeId) && isValidId(customerUid) && isSignedIn() && (
+          isOwner(customerUid) || isActiveStoreMerchant(storeId) || isSuperAdmin()
+        );
+        allow list: if isValidId(storeId) && (isActiveStoreMerchant(storeId) || isSuperAdmin());
+        allow create: if isValidId(storeId) && isValidId(customerUid)
+          && isValidGeofenceState(incoming())
+          && incoming().storeId == storeId
+          && incoming().customerUid == customerUid
+          && incoming().lastSentAt == request.time
+          && incoming().updatedAt == request.time
+          && (
+            isOwner(customerUid) || isActiveStoreMerchant(storeId) || isSuperAdmin()
+          );
+        allow update: if isValidId(storeId) && isValidId(customerUid)
+          && isValidGeofenceState(incoming())
+          && incoming().storeId == existing().storeId
+          && incoming().customerUid == existing().customerUid
+          && incoming().lastSentAt == request.time
+          && incoming().updatedAt == request.time
+          && (
+            isActiveStoreMerchant(storeId) ||
+            isSuperAdmin() ||
+            (isOwner(customerUid) && geofenceCooldownPassed(storeId, existing()))
+          );
+        allow delete: if isValidId(storeId) && isValidId(customerUid) && (isActiveStoreMerchant(storeId) || isSuperAdmin());
+      }
+
+      // 7l. Geofence Events & Audit Log
+      match /geofence_events/{eventId} {
+        allow get, list: if isValidId(storeId) && isSignedIn() && (
+          isActiveStoreMerchant(storeId) ||
+          isSuperAdmin() ||
+          resource.data.customerUid == request.auth.uid
+        );
+        allow create: if isValidId(storeId) && isValidId(eventId)
+          && isValidGeofenceEvent(incoming())
+          && incoming().eventId == eventId
+          && incoming().storeId == storeId
+          && incoming().createdAt == request.time
+          && (
+            isActiveStoreMerchant(storeId) ||
+            isSuperAdmin() ||
+            (isOwner(incoming().customerUid) && incoming().type != 'TEST_SENT')
+          );
+        allow update: if false;
+        allow delete: if isValidId(storeId) && isValidId(eventId) && (isActiveStoreMerchant(storeId) || isSuperAdmin());
       }
     }
 

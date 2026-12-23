@@ -4,10 +4,14 @@ import {
   Bell,
   BellRing,
   CheckCheck,
+  MapPin,
   Tag,
   X,
 } from 'lucide-react';
-import { subscribeStoreNotifications } from '../../lib/doseService';
+import {
+  subscribeCustomerPersonalAlerts,
+  subscribeStoreNotifications,
+} from '../../lib/doseService';
 import type { NotificationAudience, NotificationDoc } from '../../types/dose';
 
 interface NotificationsBellProps {
@@ -74,26 +78,48 @@ export function NotificationsBell({
     initializedRef.current = false;
     knownIdsRef.current = new Set();
 
-    const unsub = subscribeStoreNotifications(storeId, audience, (nextItems) => {
-      setItems(nextItems);
+    let storeItems: NotificationDoc[] = [];
+    let personalItems: NotificationDoc[] = [];
+
+    const mergeAndEmit = () => {
+      const merged = [...storeItems, ...personalItems].sort(
+        (a, b) => (b.createdAt?.toMillis?.() ?? 0) - (a.createdAt?.toMillis?.() ?? 0),
+      );
+      setItems(merged);
 
       if (!initializedRef.current) {
         initializedRef.current = true;
-        nextItems.forEach((item) => knownIdsRef.current.add(item.id));
+        merged.forEach((item) => knownIdsRef.current.add(item.id));
         return;
       }
 
-      const fresh = nextItems.filter((item) => !knownIdsRef.current.has(item.id));
-      nextItems.forEach((item) => knownIdsRef.current.add(item.id));
+      const fresh = merged.filter((item) => !knownIdsRef.current.has(item.id));
+      merged.forEach((item) => knownIdsRef.current.add(item.id));
 
       if (fresh.length > 0) {
         const newest = fresh[0];
         setToast(newest);
         void triggerDeviceNotification(newest.title, newest.body);
       }
+    };
+
+    const unsubStore = subscribeStoreNotifications(storeId, audience, (nextItems) => {
+      storeItems = nextItems;
+      mergeAndEmit();
     });
 
-    return () => unsub();
+    const unsubPersonal =
+      audience === 'CUSTOMER'
+        ? subscribeCustomerPersonalAlerts(storeId, userUid, (nextItems) => {
+            personalItems = nextItems;
+            mergeAndEmit();
+          })
+        : () => undefined;
+
+    return () => {
+      unsubStore();
+      unsubPersonal();
+    };
   }, [storeId, userUid, audience]);
 
   useEffect(() => {
@@ -163,11 +189,15 @@ export function NotificationsBell({
             className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
               toast.type === 'LOW_STOCK'
                 ? 'bg-rose-500/20 text-rose-400'
-                : 'bg-[#D4AF37]/20 text-[#D4AF37]'
+                : toast.type === 'GEOFENCE_MARKETING'
+                  ? 'bg-emerald-500/20 text-emerald-400'
+                  : 'bg-[#D4AF37]/20 text-[#D4AF37]'
             }`}
           >
             {toast.type === 'LOW_STOCK' ? (
               <AlertTriangle className="w-4 h-4" />
+            ) : toast.type === 'GEOFENCE_MARKETING' ? (
+              <MapPin className="w-4 h-4" />
             ) : (
               <Tag className="w-4 h-4" />
             )}
@@ -289,11 +319,15 @@ export function NotificationsBell({
                         className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 mt-0.5 ${
                           n.type === 'LOW_STOCK'
                             ? 'bg-rose-500/15 text-rose-500'
-                            : 'bg-[#D4AF37]/15 text-[#D4AF37]'
+                            : n.type === 'GEOFENCE_MARKETING'
+                              ? 'bg-emerald-500/15 text-emerald-500'
+                              : 'bg-[#D4AF37]/15 text-[#D4AF37]'
                         }`}
                       >
                         {n.type === 'LOW_STOCK' ? (
                           <AlertTriangle className="w-4 h-4" />
+                        ) : n.type === 'GEOFENCE_MARKETING' ? (
+                          <MapPin className="w-4 h-4" />
                         ) : (
                           <Tag className="w-4 h-4" />
                         )}
