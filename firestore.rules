@@ -278,7 +278,7 @@ service cloud.firestore {
 
     function isValidOfferOrder(data) {
       return data.keys().hasAll(['orderId', 'storeId', 'offerId', 'offerTitle', 'unitPriceDzd', 'quantity', 'totalPriceDzd', 'customerUid', 'customerName', 'status', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['orderId', 'storeId', 'offerId', 'offerTitle', 'unitPriceDzd', 'quantity', 'totalPriceDzd', 'customerUid', 'customerName', 'customerPhone', 'shortCardId', 'note', 'status', 'handledByUid', 'handledByName', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['orderId', 'storeId', 'offerId', 'offerTitle', 'unitPriceDzd', 'quantity', 'totalPriceDzd', 'customerUid', 'customerName', 'customerPhone', 'deliveryAddress', 'shortCardId', 'note', 'status', 'handledByUid', 'handledByName', 'createdAt', 'updatedAt'])
         && isValidId(data.orderId)
         && isValidId(data.storeId)
         && isValidId(data.offerId)
@@ -289,6 +289,7 @@ service cloud.firestore {
         && isValidId(data.customerUid)
         && isStr(data.customerName, 1, 80)
         && isOptStr(data, 'customerPhone', 30)
+        && isOptStr(data, 'deliveryAddress', 250)
         && isOptStr(data, 'shortCardId', 16)
         && isOptStr(data, 'note', 300)
         && data.status in ['PENDING', 'CONFIRMED', 'READY', 'COMPLETED', 'CANCELLED']

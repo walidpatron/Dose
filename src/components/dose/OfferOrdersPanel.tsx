@@ -3,6 +3,7 @@ import {
   CheckCircle2,
   Clock,
   Loader2,
+  MapPin,
   PackageCheck,
   Phone,
   ShoppingBag,
@@ -179,8 +180,8 @@ export function OfferOrdersPanel({
                   </div>
                 </div>
 
-                {(order.customerPhone || order.note) && (
-                  <div className="space-y-1 text-[11px] text-slate-600 dark:text-[#A0A5B8]">
+                {(order.deliveryAddress || order.customerPhone || order.note) && (
+                  <div className="space-y-1.5 text-[11px] text-slate-600 dark:text-[#A0A5B8]">
                     {order.customerPhone && (
                       <a
                         href={`tel:${order.customerPhone}`}
@@ -190,6 +191,15 @@ export function OfferOrdersPanel({
                         <Phone className="w-3.5 h-3.5" />
                         <span>{order.customerPhone}</span>
                       </a>
+                    )}
+                    {order.deliveryAddress && (
+                      <p className="flex items-start gap-1.5 bg-slate-50 dark:bg-[#12141D] rounded-lg px-2.5 py-1.5 leading-relaxed">
+                        <MapPin className="w-3.5 h-3.5 text-[#D4AF37] shrink-0 mt-0.5" />
+                        <span>
+                          <strong className="text-slate-800 dark:text-[#F8F9FA]">عنوان التوصيل:</strong>{' '}
+                          {order.deliveryAddress}
+                        </span>
+                      </p>
                     )}
                     {order.note && (
                       <p className="bg-slate-50 dark:bg-[#12141D] rounded-lg px-2.5 py-1.5 leading-relaxed">

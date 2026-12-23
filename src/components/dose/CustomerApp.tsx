@@ -8,6 +8,7 @@ import {
   Gift,
   History,
   Loader2,
+  MapPin,
   Minus,
   Plus,
   Settings,
@@ -82,7 +83,9 @@ export function CustomerApp({
   const [orderModalOffer, setOrderModalOffer] = useState<OfferDoc | null>(null);
   const [orderQty, setOrderQty] = useState(1);
   const [orderPhone, setOrderPhone] = useState(profile.phoneNumber ?? '');
+  const [orderAddress, setOrderAddress] = useState('');
   const [orderNote, setOrderNote] = useState('');
+  const [orderError, setOrderError] = useState<string | null>(null);
   const [submittingOrder, setSubmittingOrder] = useState(false);
   const [cancellingOrderId, setCancellingOrderId] = useState<string | null>(null);
   const [orderFeedback, setOrderFeedback] = useState<string | null>(null);
@@ -153,14 +156,26 @@ export function CustomerApp({
     setOrderModalOffer(offer);
     setOrderQty(1);
     setOrderPhone(profile.phoneNumber ?? '');
+    try {
+      setOrderAddress(localStorage.getItem('dose_last_delivery_address') ?? '');
+    } catch {
+      setOrderAddress('');
+    }
     setOrderNote('');
+    setOrderError(null);
     setOrderFeedback(null);
   };
 
   const handleSubmitOrder = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!store || !orderModalOffer || submittingOrder) return;
+    const trimmedAddress = orderAddress.trim();
+    if (trimmedAddress.length < 4) {
+      setOrderError('يرجى إدخال عنوان التوصيل كاملاً (4 أحرف على الأقل).');
+      return;
+    }
     setSubmittingOrder(true);
+    setOrderError(null);
     setOrderFeedback(null);
     try {
       await createOfferOrder({
@@ -169,16 +184,22 @@ export function CustomerApp({
         quantity: orderQty,
         customerProfile: profile,
         customerPhone: orderPhone,
+        deliveryAddress: trimmedAddress,
         shortCardId: card?.shortCardId,
         note: orderNote,
       });
+      try {
+        localStorage.setItem('dose_last_delivery_address', trimmedAddress);
+      } catch {
+        // Ignore storage errors
+      }
       setOrderModalOffer(null);
       setOffersView('MY_ORDERS');
       setOrderFeedback(
         `تم إرسال طلبك على "${orderModalOffer.title}" بنجاح! سيصلك إشعار فور تأكيد المحل.`,
       );
     } catch (err) {
-      setOrderFeedback(err instanceof Error ? err.message : 'تعذّر إرسال الطلب حالياً.');
+      setOrderError(err instanceof Error ? err.message : 'تعذّر إرسال الطلب حالياً.');
     } finally {
       setSubmittingOrder(false);
     }
@@ -609,9 +630,15 @@ export function CustomerApp({
                                 {ord.totalPriceDzd.toLocaleString('en-US')} د.ج
                               </span>
                             </div>
+                            {ord.deliveryAddress && (
+                              <p className="flex items-start gap-1.5 text-[11px] text-slate-600 dark:text-[#A0A5B8] bg-slate-50 dark:bg-[#12141D] rounded-lg px-2.5 py-1.5 leading-relaxed">
+                                <MapPin className="w-3.5 h-3.5 text-[#D4AF37] shrink-0 mt-0.5" />
+                                <span>{ord.deliveryAddress}</span>
+                              </p>
+                            )}
                             {ord.note && (
                               <p className="text-[11px] bg-slate-50 dark:bg-[#12141D] rounded-lg px-2.5 py-1.5 text-slate-600 dark:text-[#A0A5B8]">
-                                {ord.note}
+                                ملاحظة: {ord.note}
                               </p>
                             )}
                             <div className="flex items-center justify-between gap-2 pt-1.5 border-t border-slate-100 dark:border-white/5 text-[10px] text-slate-400">
@@ -845,6 +872,25 @@ export function CustomerApp({
 
             <div className="space-y-2.5">
               <label className="block space-y-1 text-xs">
+                <span className="font-semibold text-slate-600 dark:text-[#A0A5B8] inline-flex items-center gap-1">
+                  <MapPin className="w-3.5 h-3.5 text-[#D4AF37]" />
+                  <span>عنوان التوصيل *</span>
+                </span>
+                <textarea
+                  rows={2}
+                  required
+                  maxLength={250}
+                  value={orderAddress}
+                  onChange={(e) => {
+                    setOrderAddress(e.target.value);
+                    if (orderError) setOrderError(null);
+                  }}
+                  placeholder="الولاية، البلدية، الحي / الشارع (أو اكتب: استلام من المحل)"
+                  className="w-full rounded-xl bg-slate-50 dark:bg-[#12141D] border border-slate-200 dark:border-white/15 p-3 text-xs focus:outline-none focus:border-[#D4AF37]"
+                />
+              </label>
+
+              <label className="block space-y-1 text-xs">
                 <span className="font-semibold text-slate-600 dark:text-[#A0A5B8]">
                   رقم الهاتف للتواصل (اختياري)
                 </span>
@@ -855,24 +901,28 @@ export function CustomerApp({
                   value={orderPhone}
                   onChange={(e) => setOrderPhone(e.target.value)}
                   placeholder="05 / 06 / 07 ..."
-                  className="w-full min-h-[42px] rounded-xl bg-slate-50 dark:bg-[#12141D] border border-slate-200 dark:border-white/15 px-3 text-sm"
+                  className="w-full min-h-[42px] rounded-xl bg-slate-50 dark:bg-[#12141D] border border-slate-200 dark:border-white/15 px-3 text-sm focus:outline-none focus:border-[#D4AF37]"
                 />
               </label>
 
               <label className="block space-y-1 text-xs">
                 <span className="font-semibold text-slate-600 dark:text-[#A0A5B8]">
-                  ملاحظة للمحل (اختياري — مثلاً وقت الاستلام)
+                  ملاحظة للمحل أو الموصّل (اختياري)
                 </span>
                 <textarea
                   rows={2}
                   maxLength={300}
                   value={orderNote}
                   onChange={(e) => setOrderNote(e.target.value)}
-                  placeholder="أكتب أي تفاصيل إضافية..."
-                  className="w-full rounded-xl bg-slate-50 dark:bg-[#12141D] border border-slate-200 dark:border-white/15 p-3 text-xs"
+                  placeholder="أكتب أي تفاصيل إضافية أو وقت التوصيل المناسب..."
+                  className="w-full rounded-xl bg-slate-50 dark:bg-[#12141D] border border-slate-200 dark:border-white/15 p-3 text-xs focus:outline-none focus:border-[#D4AF37]"
                 />
               </label>
             </div>
+
+            {orderError && (
+              <p className="text-xs text-rose-500 font-semibold">{orderError}</p>
+            )}
 
             <div className="flex items-center justify-between text-sm pt-2 border-t border-slate-100 dark:border-white/10">
               <span className="text-slate-500 dark:text-[#A0A5B8] font-semibold">المجموع التقديري</span>

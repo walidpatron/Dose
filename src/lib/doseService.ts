@@ -1983,6 +1983,7 @@ export async function createOfferOrder(params: {
   quantity: number;
   customerProfile: UserProfile;
   customerPhone?: string;
+  deliveryAddress?: string;
   shortCardId?: string;
   note?: string;
 }): Promise<OfferOrderDoc> {
@@ -1992,6 +1993,7 @@ export async function createOfferOrder(params: {
   const orderId = sanitizeFirestoreId(`ord_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`);
   const cleanName = (params.customerProfile.fullName || 'زبون').trim().slice(0, 80);
   const cleanPhone = params.customerPhone?.trim().slice(0, 30);
+  const cleanAddress = params.deliveryAddress?.trim().slice(0, 250);
   const cleanNote = params.note?.trim().slice(0, 300);
   const cleanTitle = params.offer.title.trim().slice(0, 120);
 
@@ -2006,6 +2008,7 @@ export async function createOfferOrder(params: {
     customerUid: params.customerProfile.uid,
     customerName: cleanName,
     ...(cleanPhone ? { customerPhone: cleanPhone } : {}),
+    ...(cleanAddress ? { deliveryAddress: cleanAddress } : {}),
     ...(params.shortCardId?.trim() ? { shortCardId: params.shortCardId.trim().slice(0, 16) } : {}),
     ...(cleanNote ? { note: cleanNote } : {}),
     status: 'PENDING' as const,
@@ -2014,13 +2017,16 @@ export async function createOfferOrder(params: {
   };
 
   const notifId = sanitizeFirestoreId(`ntf_ord_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`);
+  const notifBody = cleanAddress
+    ? `${cleanName} · الكمية: ${safeQty} · الإجمالي: ${totalPrice.toLocaleString('en-US')} د.ج · التوصيل: ${cleanAddress}`
+    : `${cleanName} · الكمية: ${safeQty} · الإجمالي: ${totalPrice.toLocaleString('en-US')} د.ج`;
   const notifData = {
     id: notifId,
     storeId: params.storeId,
     audience: 'STAFF' as const,
     type: 'NEW_ORDER' as const,
     title: `طلب عرض جديد: ${cleanTitle}`.slice(0, 120),
-    body: `${cleanName} · الكمية: ${safeQty} · الإجمالي: ${totalPrice.toLocaleString('en-US')} د.ج`.slice(0, 300),
+    body: notifBody.slice(0, 300),
     relatedId: orderId,
     createdByUid: params.customerProfile.uid,
     createdAt: serverTimestamp(),

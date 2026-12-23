@@ -203,6 +203,7 @@ export interface OfferOrderDoc {
   customerUid: string;
   customerName: string;
   customerPhone?: string;
+  deliveryAddress?: string;
   shortCardId?: string;
   note?: string;
   status: OfferOrderStatus;
